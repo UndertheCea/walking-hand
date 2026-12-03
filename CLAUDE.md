@@ -4,74 +4,79 @@ Read this before doing any work in this repo. These rules apply to every contrib
 
 ## Project in one paragraph
 
-A MuJoCo "Thing" hand (`models/thing_hand/`) walks on its index and middle fingers. We compare three controllers on the same environment: a fixed-gait impedance baseline, pure RL (`WalkingHand-v0`) and tactile RL (`WalkingHandTactile-v0`), both trained with PPO. The plan, status, open decisions and env changelog are in `roadmap.md`. Setup and env spec are in `README.md`.
+A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Classical baselines are implemented (`Stand2D` / `Walk2D` on planar `WalkingHand-v1`; `Stand3D` / `Walk3D` on spatial `WalkingHand-v2`). Next work is pure RL and tactile RL (PPO) on the same environments. Plan, status, and env changelog: `roadmap.md`. Setup and API: `README.md`.
 
 ## Rules
 
 ### 1. Keep `roadmap.md` up to date
 
-- Before starting, read `roadmap.md`, including the **Env changelog** at the bottom, so you know the current env version and open decisions.
-- When you finish or change a piece of work, update `roadmap.md` in the same branch: tick checkboxes, add new tasks you discovered, record decisions under the relevant heading. Keep entries short and factual.
-- Do not delete other people's tasks or notes. If something looks wrong, add a note instead.
+- Before starting, read `roadmap.md`, including the **Env changelog**, so you know the current env version and open decisions.
+- When you finish or change work, update `roadmap.md` in the same branch: tick checkboxes, add tasks, record decisions. Keep entries short and factual.
+- Do not delete other people’s tasks or notes. If something looks wrong, add a note instead.
 
 ### 2. Never push to `main`
 
 - All work happens on a branch and reaches `main` through a pull request.
-- Do not `git push origin main`, do not force-push `main`, and do not merge your own PR without the agreement of another team member.
+- Do not `git push origin main`, do not force-push `main`, and do not merge your own PR without another team member’s agreement.
 - Before opening a PR, rebase onto the latest `main` (`git fetch origin && git rebase origin/main`).
 - A PR can be merged only when CI is green (see **CI** below).
-- After a merge, the PR's branch is deleted on GitHub automatically. Clean up locally with `git switch main && git pull && git fetch --prune && git branch -d <branch>`. Start new work from a fresh branch off `main` instead of reusing a merged one.
+- After a merge, the PR branch is deleted on GitHub automatically. Clean up locally with `git switch main && git pull && git fetch --prune && git branch -d <branch>`.
 
 ### 3. Env changes get their own branch and PR
 
-An **env change** is anything that can change what a policy sees, does or is rewarded for, or how the simulation behaves. That includes:
+An **env change** is anything that can change what a policy sees, does, or is rewarded for, or how the simulation behaves. That includes:
 
-- `models/thing_hand/` (the hand XML, `build_hand.py`, scenes, keyframes, masses, gains, friction, contacts)
-- `walking_hand/` (observations, actions, reward, termination, reset, randomization, pushes)
-- `docker/`, `requirements.txt`, `docker-compose.yml` (simulator or library versions)
+- `models/thing_hand/` (XML, `build_hand.py`, scenes, keyframes, masses, gains, friction, contacts)
+- `walking_hand/envs/` (observations, actions, reward, termination, reset, randomization, pushes)
+- `docker/`, `requirements.txt`, `docker-compose.yml`
 
-Anything that only changes how training runs (PPO hyperparameters, training and evaluation scripts, logging, plots) is a **training change**.
+Anything that only changes how training or classical controllers run (PPO hyperparameters, `scripts/run_*.py`, `walking_hand/baseline/`, logging, plots) is a **training / baseline change**, not an env bump — unless you also change the env.
 
 Rules for env changes:
 
-1. Make them on a branch named `env/<short-topic>`, separate from any training work. Do not mix env and training changes in one PR.
-2. If the change alters behaviour (dynamics, observation, action, reward, termination), bump the env version: register new ids (for example `WalkingHand-v1` and `WalkingHandTactile-v1`) in `walking_hand/__init__.py` and update the README. Pure refactors with identical behaviour keep the version.
-3. Add an entry to the **Env changelog** in `roadmap.md`: date, new version, what changed, and what training branches need to do.
-4. Run `docker compose run --rm mujoco python -W ignore scripts/check_env.py` and paste its output in the PR description.
-5. Title the PR `[ENV] ...` so everyone notices it.
+1. Branch named `env/<short-topic>`, separate from training work. Do not mix env and training in one PR.
+2. If behaviour changes (dynamics, obs, action, reward, termination), bump env version ids in `walking_hand/__init__.py` and update the README. Pure refactors with identical behaviour keep the version.
+3. Add an **Env changelog** row in `roadmap.md`.
+4. Run `docker compose run --rm mujoco python -W ignore scripts/check_env.py` and paste output in the PR.
+5. Title the PR `[ENV] ...`.
 
 ### 4. Training branches follow the latest env
 
 - Training work lives on branches named `train/<name>-<topic>`.
-- After any `[ENV]` PR is merged, every open training branch must rebase onto the new `main` (`git fetch origin && git rebase origin/main`) before training further or reporting results.
-- Results trained on an older env version are not comparable with newer ones. Record the env id (for example `WalkingHand-v1`) and the `main` commit with every saved model and results file, and retrain or clearly label old results after an env bump.
+- After any `[ENV]` PR merges, rebase every open training branch onto `main` before training further or reporting results.
+- Record env id (e.g. `WalkingHand-v2`) and the `main` / branch git hash with every saved model and results file.
 - Pure RL and tactile RL must always be compared on the same env version with the same settings.
+
+## Classical baseline (do not regress without reason)
+
+| Script | Env | Controllers |
+| --- | --- | --- |
+| `scripts/run_2d.py` | `WalkingHand-v1` | `Stand2DController`, `Walk2DController` |
+| `scripts/run_3d.py` | `WalkingHand-v2` | `Stand3DController`, `Walk3DController` |
+
+Modules live under `walking_hand/baseline/` (`stand2d.py`, `stand3d.py`, `walk2d.py`, `walk3d.py`, `finger_ik.py`, `force_mpc.py`). Action space is 9-D; baseline eval episodes are 60 s via `max_episode_steps=3000`.
 
 ## CI (`.github/workflows/`)
 
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
-| `ci.yml`, job **Model and env checks** | every PR and push to `main` | installs `requirements.txt`, byte-compiles the code, runs `models/thing_hand/check_joints.py` and `scripts/check_env.py` (~2 min) |
-| `ci.yml`, job **Env change rules** | every PR | if env files changed: fails unless the title starts with `[ENV]`, `roadmap.md` changed (changelog entry), and no training files are mixed in. Docs (`*.md`) and `.github/` count as neither side. |
-| `docker.yml` | PRs and pushes touching `docker/`, `requirements.txt`, `docker-compose.yml`, `.dockerignore` | builds the image and runs the env checks inside it with offscreen rendering |
-| `delete-merged-branch.yml` | PR merged | deletes the PR's branch |
-
-Run the same checks locally before pushing:
+| `ci.yml`, job **Model and env checks** | every PR and push to `main` | installs deps, byte-compiles, `check_joints.py`, `check_env.py` |
+| `ci.yml`, job **Env change rules** | every PR | if env files changed: title must start with `[ENV]`, `roadmap.md` changed, no training mix-in |
+| `docker.yml` | PRs/pushes touching Docker/requirements | builds image and runs env checks offscreen |
+| `delete-merged-branch.yml` | PR merged | deletes the PR branch |
 
 ```bash
 docker compose run --rm -w /workspace/models/thing_hand mujoco python check_joints.py
 docker compose run --rm mujoco python -W ignore scripts/check_env.py
 ```
 
-If you add a new script that is part of the env tooling rather than training, add it to `env_re` in `ci.yml`.
-
 ## Working in the repo
 
-- Everything runs in Docker (Windows 11 shows the viewer through WSLg; on Linux run `xhost +local:docker` and set `X11_DIR=/tmp/.X11-unix`). Build once with `docker compose build`, then:
-  - viewer: `docker compose up` (starts in the `stand` keyframe; `scripts/view.py models/thing_hand/scene_inspect.xml` for the fixed, zero-gravity hand)
+- Docker (or local `.venv` + `export PYTHONPATH=.`). Build once with `docker compose build`.
+  - viewer: `docker compose up`
   - shell: `docker compose run --rm mujoco bash`
   - env checks: `docker compose run --rm mujoco python -W ignore scripts/check_env.py`
-  - offscreen rendering: add `-e MUJOCO_GL=osmesa`
-- The hand XML files are generated by `models/thing_hand/build_hand.py`. Change parameters there and regenerate rather than editing the XML by hand.
-- Keep large artifacts (checkpoints, logs, videos, zips) out of git. `.gitignore` already covers `runs/`, `logs/`, `checkpoints/`, `wandb/` and `*.zip`.
-- Commit messages: short imperative subject line, then a body that says what changed and why.
+  - offscreen: add `-e MUJOCO_GL=osmesa`
+- Prefer regenerating MJCF via `build_hand.py` / `generate_base_variants.py` over hand-editing XML.
+- Keep large artifacts out of git (`runs/`, `logs/`, `checkpoints/`, `wandb/`, `*.zip`).
+- Commit messages: short imperative subject; body says what and why.

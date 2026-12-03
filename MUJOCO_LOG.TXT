@@ -1,0 +1,2 @@
+ERROR Tue Nov 17 19:58:23 2026: could not initialize GLFW
+

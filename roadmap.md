@@ -2,92 +2,132 @@
 
 Team: Nicole Shen, Tien-Hao Chen, Cheng-Yi Chen
 Drafted: 2026-11-13
+Updated: 2026-12-02
 Final deadline: TBD (fill in; phase lengths below assume about four weeks)
 
 ## Goal
 
-Make a five-finger robotic hand walk in MuJoCo using only its index and middle fingers, and compare three controllers on the same model and test conditions:
+Make a five-finger robotic hand walk in MuJoCo and compare controllers on the same model and test conditions:
 
-1. Fixed-gait joint-space impedance control (classical baseline)
+1. Classical fixed-gait baseline (stand + walk; joint targets tracked by position-actuator PD / deferred impedance)
 2. Pure RL (PPO, no tactile observations)
 3. Tactile-aware RL (PPO, same architecture and actions, plus fingertip contact forces)
 
-The question we want to answer: how much does tactile feedback help learned walking when friction changes and the hand is pushed?
+Question: how much does tactile feedback help learned walking when friction changes and the hand is pushed?
 
-## Open decision: single-finger support
+## Status snapshot (2026-12-02)
 
-With two fingers, the hand rests on one fingertip whenever the other finger swings. That is a point contact, so the palm tips over unless something else supports it. The Thing hand already shows this: started in its `stand` keyframe with the fingers holding position, it falls onto its side within about 2 s. We need to pick one:
+**Classical baseline is ready for RL to proceed.**
 
-- **Palm heel or forearm stub drags on the ground (recommended).** The wrist is a passive third support and the fingers pull the hand forward. It is statically stable, so the fixed-gait baseline can work. In the Thing hand this is `STUB_CONTACT = True` in `build_hand.py`.
-- **Dynamic gait with no drag.** Much harder. The open-loop baseline will probably fall, which makes the comparison less informative.
+| Mode | Env | Controllers | Script |
+| --- | --- | --- | --- |
+| Planar stand / walk | `WalkingHand-v1`, `finger_config="2"` | `Stand2DController`, `Walk2DController` | `scripts/run_2d.py` |
+| Spatial stand / walk | `WalkingHand-v2` (default spatial, 3F) | `Stand3DController`, `Walk3DController` | `scripts/run_3d.py` |
 
-Decision: _not yet made_
+- Episodes in baseline scripts: **60 s** (`max_episode_steps=3000` at 50 Hz).
+- Action space is always **9-D** (ring held when 2F).
+- Low-level “impedance”: MuJoCo position `kp`/`kv` until Phase 1 torque actuators + Python `τ = K(q_des−q) − D q̇`.
+- Residual helper exists: `scripts/train_residual_ppo.py` around `Stand3DController`.
+
+**Next owners: Phase 3 RL** (pure + tactile PPO), then Phase 4 eval.
+
+## Open decision: support / base
+
+With two fingertips, single-leg swing is statically unstable in free 3D.
+
+Decision:
+
+- **Planar + 2 fingertips** for the locked baseline (`WalkingHand-v1`).
+- **Spatial + 3 fingertips** for unlocked tall stand/walk (`WalkingHand-v2`).
+
+Branch guidance:
+
+- Locked planar work → `WalkingHand-v1` / `run_2d.py`.
+- Unlocked spatial work → `WalkingHand-v2` / `run_3d.py` (do not re-run planar baselines here).
 
 ## Phases
 
 ### Phase 1: Model and environment (~1 week)
 
-- [x] Hand model: the "Thing" hand (`models/thing_hand/`, MJCF built from the MakeHuman mesh). Index and middle each have 3 actuated joints (MCP abduction, MCP flexion, PIP flexion), and DIP is coupled to PIP at 0.7.
-- [x] MuJoCo 3.17.0 in Docker, with the interactive viewer and offscreen rendering.
-- [ ] Base: the Thing hand has a 6-DOF free base (3D). Decide whether to keep it or constrain it to planar (x-slide, z-slide, pitch hinge) as in the proposal.
-- [x] Thumb, ring and little fingers fixed in a curled pose.
-- [ ] Actuators: the model currently uses MuJoCo position actuators (`kp=8`, `kv=0.15`, force limit ±1). For the baseline's impedance law to run in Python, switch to torque (`motor`) actuators with the same limits so all three controllers share one low-level path.
-- [x] Fingertip contact-force sensors (`index_touch`, `middle_touch`).
-- [x] Settable floor friction (`floor` geom in `scene.xml`).
-- [x] Gymnasium env (`walking_hand/`, `WalkingHand-v0` and `WalkingHandTactile-v0`): reset, step, fall check (palm height and tilt), friction randomization, external pushes.
-- [ ] A statically stable start pose. Holding the current `stand` keyframe, the hand falls within about 0.3 s.
-- [ ] Agree on the env interface (observation, action, info fields) in the first few days so the other phases can start in parallel.
+- [x] Hand model: Thing hand (`models/thing_hand/`). Each walking finger: 3 actuated joints (abd, mcp, pip); DIP coupled to PIP at 0.7.
+- [x] MuJoCo 3.17.0 (Docker + local `.venv`).
+- [x] Base modes: planar / spatial / free (scenes + generator).
+- [x] `finger_config` `"2"` | `"3"` (always 3 motors/finger; unused fingers curled).
+- [ ] Actuators: still position (`kp=8`, `kv=0.15`, ±1). Switch to torque motors for an explicit shared impedance layer (optional for RL start; keep limits identical across controllers).
+- [x] Fingertip touch sensors; settable floor friction; Gymnasium env with friction/push randomization.
+- [x] Tall `stand` keyframe (~10 cm palm).
+- [x] Env API stable enough for RL: obs/action/info documented in README.
 
-### Phase 2: Classical baseline (~1 week, overlaps Phase 1)
+### Phase 2: Classical planar baseline — **done**
 
-- [ ] Phase clock driving stance and swing fingertip trajectories in the palm frame, index and middle half a cycle apart.
-- [ ] Inverse kinematics for the coupled finger, clamped to joint limits.
-- [ ] Impedance control: `tau = K (q_des - q) - D qdot`, clipped to torque limits.
-- [ ] Hand-tune step length, step height, frequency, K and D until it walks on nominal friction.
-- [ ] No use of tactile measurements in this controller.
+- [x] `Stand2DController` (`walking_hand/baseline/stand2d.py`) — lean / gyro PD.
+- [x] `Walk2DController` (`walking_hand/baseline/walk2d.py`) — elevated IK, index/middle alternating.
+- [x] `FingerIK` (`finger_ik.py`).
+- [x] Impedance deferred; position actuators as PD tracker.
+- [x] Eval: `python scripts/run_2d.py` (`--mode stand|walk`, `--push`, `--sweep`, `--render`).
+- [x] No tactile in classical controllers.
 
-### Phase 3: RL training (~1.5 weeks)
+### Phase 2b: Classical spatial baseline — **done enough for RL**
+
+- [x] `Stand3DController` (`stand3d.py`) — lean + CoM / Jacobian / height / yaw assists.
+- [x] `Walk3DController` (`walk3d.py`) — force-MPC + Bézier tripod (`force_mpc.py`).
+- [x] `python scripts/run_3d.py` (`--mode stand|walk`, `--push`, `--sweep`, `--render`).
+- [x] Tall palm target (~10 cm); palm drag = failure for spatial eval.
+- [ ] Spatial stand still fragile under large roll; residual RL / gain tuning can improve.
+- [ ] Spatial walk forward speed still modest; OK as baseline reference.
+
+### Phase 3: RL training (~1.5 weeks) — **handoff**
 
 - [ ] PPO from Stable-Baselines3 with parallel CPU envs.
-- [ ] Action: six joint targets (or offsets), passed through the same impedance layer and limits as the baseline.
-- [ ] Pure RL observations: joint positions and velocities, palm height, pitch and their velocities, previous action.
-- [ ] Tactile RL observations: the same, plus fingertip contact forces. Nothing else differs.
-- [ ] Reward: forward velocity and alive bonus, minus penalties on torque, action rate and palm pitch.
-- [ ] Training randomization: floor friction and small pushes, identical for both policies.
-- [ ] Same training budget (environment steps) and at least three seeds per policy.
+- [ ] Pure RL on `WalkingHand-v2` (and optionally v1 for planar comparison).
+- [ ] Tactile RL on `WalkingHandTactile-v2` / `v1` — same architecture/actions; only obs differs.
+- [ ] Optional: residual PPO around `Stand3DController` (`scripts/train_residual_ppo.py`).
+- [ ] Actions: 9-D joint targets in [-1, 1], same limits as the classical baseline.
+- [ ] Reward: start from env defaults; iterate if policies hop/drag/vibrate.
+- [ ] Training randomization: friction + pushes, **identical** for pure and tactile.
+- [ ] Same step budget and ≥3 seeds per policy.
+- [ ] Log env id + `git rev-parse --short HEAD` with every run.
 
 ### Phase 4: Evaluation (~0.5 week)
 
-- [ ] Conditions: nominal flat ground; friction sweep including values outside the training range; pushes of varying magnitude at random times.
-- [ ] 50 to 100 episodes per controller per condition, fixed evaluation seeds.
-- [ ] Metrics:
-  - forward distance
-  - mean walking speed
-  - fall rate
-  - fingertip slip (tangential travel while in contact)
-  - disturbance recovery (success rate, time to return to nominal speed after a push)
-- [ ] One script that writes a results CSV, plots and a few rendered videos.
+- [ ] Conditions: nominal; friction OOD; push magnitude sweeps.
+- [ ] Controllers: classical stand/walk (2D and/or 3D as agreed) + pure RL + tactile RL.
+- [ ] 50–100 episodes per controller per condition; fixed eval seeds.
+- [ ] Metrics: distance, speed, fall rate, tip slip, disturbance recovery.
+- [ ] One script → CSV, plots, a few videos.
 
 ### Phase 5: Report and presentation (~0.5 week)
 
-- [ ] Comparison plots across the three controllers.
-- [ ] Failure cases for each controller.
-- [ ] Discussion of what tactile feedback did and did not improve.
+- [ ] Comparison plots across controllers.
+- [ ] Failure cases.
+- [ ] What tactile did / did not improve.
+
+## Classical controller map
+
+| File | Class | Role |
+| --- | --- | --- |
+| `baseline/stand2d.py` | `Stand2DController` | Planar lean PD stand |
+| `baseline/stand3d.py` | `Stand3DController` | Spatial lean + task-space stand |
+| `baseline/walk2d.py` | `Walk2DController` | Planar elevated IK walk |
+| `baseline/walk3d.py` | `Walk3DController` | Spatial force-MPC walk |
+| `baseline/finger_ik.py` | `FingerIK` | Tip IK used by both walks |
+| `baseline/force_mpc.py` | `ForceMPCGains`, … | GRF allocation for 3D walk |
+| `baseline/viewer_markers.py` | helpers | Optional 3D viewer overlays |
 
 ## Risks
 
-- **Small tactile gap.** The pure-RL policy can partly infer contact from joint tracking error, so the difference may only appear at low friction and under pushes. Test conditions should stress those cases.
-- **Reward exploits.** Policies may hop, drag or vibrate forward instead of walking. Leave time for reward iteration.
-- **Contact tuning.** Fingertip geometry and solver parameters strongly affect slip. Fix them early and keep them identical across controllers.
-- **Unfair comparison.** Any change to limits, randomization or training budget must apply to both RL policies; the baseline must use the same model and actuator limits.
+- **Small tactile gap.** Pure RL may infer contact from tracking error; stress low friction + pushes.
+- **Reward exploits.** Hop / drag / vibrate — budget reward iteration time.
+- **Contact tuning.** Fix tip geometry / solver early; keep identical across controllers.
+- **Unfair comparison.** Same limits, randomization, and budget for both RL policies; classical baseline on the same model.
 
 ## Suggested ownership
 
 | Area | Owner |
 | --- | --- |
 | Hand model and environment | TBD |
-| Baseline gait and impedance controller | TBD |
-| RL training and evaluation harness | TBD |
+| Classical baseline (stand/walk 2D+3D) | Nicole (current) |
+| RL training and evaluation harness | TBD (Phase 3+) |
 
 ## Planned stack
 
@@ -95,7 +135,7 @@ Python, MuJoCo, Gymnasium, Stable-Baselines3 (PPO), NumPy, Matplotlib.
 
 ## Workflow
 
-See `CLAUDE.md`. In short: never push to `main`; env changes go through their own `[ENV]` PR and are logged below; training branches rebase onto `main` after every env change. CI (GitHub Actions) runs the model and env checks on every PR, enforces the `[ENV]` rules, and deletes branches after merge.
+See `CLAUDE.md`. Never push to `main`; env changes go through `[ENV]` PRs and the changelog below; training branches rebase onto `main` after every env change.
 
 ## Env changelog
 
@@ -103,4 +143,9 @@ Newest first. Every env change adds an entry here (see `CLAUDE.md`, rule 3).
 
 | Date | Env version | Change | Action for training branches |
 | --- | --- | --- | --- |
-| 2026-11-16 | `WalkingHand-v0`, `WalkingHandTactile-v0` | First version: Thing hand, MuJoCo 3.17.0, 6 position actuators, 28-D obs (+2 tactile), forward-velocity reward, fall termination, friction and push options (commit `3fc4138`). | None (first version). |
+| 2026-12-02 | scenes (no id bump; nominal µ=1 unchanged) | **Floor friction fix:** `priority="1"` on floor geoms so `reset(options={"friction": f})` / `friction_range` actually change tip–floor contact µ. Before: MuJoCo max-combined with tip `col` µ=1.0, so f&lt;1.0 had no effect (Austin PPO open issue). | Rebase. Any friction-randomized PPO must retrain; nominal-µ=1 runs are unchanged. |
+| 2026-12-02 | docs / baseline API (no env bump) | Classical controllers renamed/split: `Stand2D`/`Walk2D`/`Stand3D`/`Walk3D`. Baseline scripts fixed at 60 s. Action always 9-D. Docs updated for RL handoff. | No retrain required for env physics. Import new controller names if wrapping residual baseline. |
+| 2026-12-01 | `WalkingHand-v2`, `WalkingHandTactile-v2` (v1 unchanged) | Configurable `base_mode` (`planar` / `spatial` / `free`). `spatial` unlocks y + yaw. Scenes: `scene_spatial.xml`, `scene_free.xml`. v2 obs extras. `finger_config` 2 vs 3. | Prefer `*-v2` + explicit `base_mode` for unlocked work. |
+| 2026-11-18 | `WalkingHand-v1`, `WalkingHandTactile-v1` | Remove forearm stub geom; fold stub mass into palm. | Rebase; quick stand/walk check. |
+| 2026-11-17 | `WalkingHand-v1`, `WalkingHandTactile-v1` (v0 aliases kept) | Planar base; tall two-finger `stand`; open-loop hold ≥20 s, palm ~10 cm. | Rebase; retrain / retune freejoint results. |
+| 2026-11-16 | `WalkingHand-v0`, `WalkingHandTactile-v0` | First version. | None (first version). |

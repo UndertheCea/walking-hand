@@ -1,0 +1,24 @@
+<mujoco model="thing_hand scene free">
+  <include file="thing_hand_free.xml"/>
+  <statistic center="0.05 0 0.05" extent="0.3"/>
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35" specular="0 0 0"/>
+    <global azimuth="120" elevation="-20"/>
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+      markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+  </asset>
+  <worldbody>
+    <light pos="0.3 -0.3 1.2" dir="-0.2 0.2 -1" directional="true"/>
+    <!-- Floor friction (first number) is the knob for the friction experiments. -->
+    <!-- priority=1 so floor µ wins over tip class="col" µ=1.0 (MuJoCo max-combine). -->
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" friction="1.0 0.005 0.0001" priority="1"/>
+  </worldbody>
+  <keyframe>
+    <!-- Free-base tall stand (same finger pose as spatial); 9-motor palm mass. -->
+    <key name="stand" qpos="-0.0781 0.0000 0.1380 0.9130 0.0000 0.4079 0.0000 -0.3255 0.8383 0.0533 0.0373 -0.2717 0.9833 0.0985 0.0690 -0.1443 0.8079 0.0371 0.0260" ctrl="-0.3255 0.8383 0.0533 -0.2717 0.9833 0.0985 -0.1443 0.8079 0.0371"/>
+  </keyframe>
+</mujoco>
