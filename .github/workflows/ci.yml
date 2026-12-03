@@ -56,7 +56,8 @@ jobs:
           # Env side: anything that changes the simulation or the env, plus the env tooling scripts.
           env_re='^(models/|walking_hand/|docker/|requirements\.txt$|docker-compose\.yml$|\.dockerignore$|scripts/(check_env|view|render)\.py$)'
           # Docs and CI belong to neither side.
-          docs_re='(\.md$|^\.github/)'
+          # Docs, CI, and repo meta belong to neither side.
+          docs_re='(\.md$|^\.github/|^\.gitignore$)'
           env_files=$(echo "$changed" | grep -E "$env_re" || true)
           other_files=$(echo "$changed" | grep -Ev "$env_re" | grep -Ev "$docs_re" | grep -v '^$' || true)
 
