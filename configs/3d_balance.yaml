@@ -1,0 +1,23 @@
+# Spatial stand + walk defaults for scripts/run_3d.py.
+# Planar stand/walk: WalkingHand-v1 via scripts/run_2d.py.
+env_id: WalkingHand-v2
+obs_layout: v2
+base_mode: spatial   # y translation + yaw unlocked
+seeds: 3
+max_episode_steps: 3000  # 60 s at 50 Hz
+
+experiments:
+  stand:
+    base_mode: spatial
+    controller: stand   # Stand3DController
+  walk:
+    base_mode: spatial
+    controller: walk    # Walk3DController
+
+stand3d_gains:
+  k_pitch_mcp: 0.45
+  k_pitch_pip: 0.25
+  k_roll_abd: 0.45
+  k_roll_mcp: 0.35
+  k_com_y: 3.0
+  max_delta: 0.35
