@@ -97,21 +97,28 @@ def seg_radius(body):
 f3 = lambda v: " ".join(f"{c:.5f}" for c in v)
 
 # Fixed (rigid, no joint) poses for the unactuated fingers, rad: (prox, mid, dist)
-PASSIVE = {"thumb": (-0.4, 0.0, 0.2), "ring": (1.45, 1.6, 1.0), "pinky": (1.45, 1.6, 1.0)}
-ACTIVE = ["index", "middle"]
-ACT_J = ["index_abd", "index_mcp", "index_pip", "middle_abd", "middle_mcp", "middle_pip"]
+PASSIVE = {"thumb": (-0.4, 0.0, 0.2), "pinky": (1.45, 1.6, 1.0)}
+ACTIVE = ["index", "middle", "ring"]
+ACT_J = [
+    "index_abd", "index_mcp", "index_pip",
+    "middle_abd", "middle_mcp", "middle_pip",
+    "ring_abd", "ring_mcp", "ring_pip",
+]
 ABD_RANGE = 0.35   # rad (~20 deg) each side for the abduction joints
 
 # ---- Mass budget (kg), set to match the planned hardware. ----
 # Default: 4x Dynamixel XL330 in the palm (~18 g each), PLA shell, small controller + IMU, tethered power.
 MASS = {
-    "palm": 0.170,        # shell ~70 g + 4 motors ~72 g + electronics/cables ~28 g
-    "stub": 0.020,        # forearm shell
+    "palm": 0.190,        # shell + former forearm mass (~20 g) + 4 motors + electronics
     "active": (0.010, 0.006, 0.004),   # index/middle: prox (pulley, bearings), mid (linkage), dist (pad)
     "passive": (0.004, 0.003, 0.002),  # thumb/ring/pinky (rigid): hollow shells
 }
-STUB_CONTACT = False   # False: only fingertips (and fingers) touch the ground; True: forearm stub acts as a tail
+# Planar base (x, z, pitch) makes two-fingertip double-support statically stable.
+# generate_base_variants.py also writes spatial and free-base MJCF from the planar file.
+PLANAR_BASE = True
 COUPLE = 0.7
+# Extra mass for the two MCP abduction motors (~18 g XL330 each) used in spatial/free variants.
+MASS_ABD_MOTORS = 0.036
 
 def finger_xml(fname, i, indent):
     lines = []
@@ -184,7 +191,6 @@ for b in bodies:
         f'      <bone body="{b}" bindpos="{f3(bp)}" bindquat="1 0 0 0" '
         f'vertid="{" ".join(map(str, ids))}" vertweight="{" ".join(f"{w:.4f}" for w in col[ids])}"/>')
 
-
 xml = f"""<!--
   "Thing" hand: realistic five-finger right hand, two actuated fingers (index, middle).
   Visual mesh: MakeHuman base mesh (CC0 1.0, makehumancommunity/makehuman), right hand + {FOREARM_KEEP*100:.0f} cm of forearm,
@@ -223,8 +229,6 @@ xml = f"""<!--
       <body name="palm">
         <site name="imu" pos="{palm_len/2:.4f} {palm_yc:.4f} {palm_zc:.4f}" size="0.005"/>
         <geom name="palm_col" class="col" type="box" size="{palm_len/2:.4f} {palm_w:.4f} {palm_th:.4f}" pos="{palm_len/2:.4f} {palm_yc:.4f} {palm_zc:.4f}" mass="{MASS['palm']}"/>
-        <!-- forearm stub: low friction; collides only if STUB_CONTACT=True in build_hand.py -->
-        <geom name="stub" class="col" type="capsule" size="0.022" fromto="-0.005 {palm_yc:.4f} {palm_zc:.4f} {-FOREARM_KEEP+0.015:.4f} {palm_yc:.4f} {palm_zc:.4f}" friction="0.05 0.005 0.0001" mass="{MASS['stub']}"{'' if STUB_CONTACT else ' contype="0" conaffinity="0"'}/>
 {chr(10).join(body_lines)}
       </body>
     </body>
@@ -269,6 +273,7 @@ xml = f"""<!--
   <equality>
     <joint name="index_couple" joint1="index_dip" joint2="index_pip" polycoef="0 {COUPLE} 0 0 0" solref="0.005 1"/>
     <joint name="middle_couple" joint1="middle_dip" joint2="middle_pip" polycoef="0 {COUPLE} 0 0 0" solref="0.005 1"/>
+    <joint name="ring_couple" joint1="ring_dip" joint2="ring_pip" polycoef="0 {COUPLE} 0 0 0" solref="0.005 1"/>
   </equality>
 
   <actuator>
@@ -278,11 +283,15 @@ xml = f"""<!--
     <position name="middle_abd_act" joint="middle_abd" class="hand" ctrlrange="{-ABD_RANGE} {ABD_RANGE}"/>
     <position name="middle_mcp_act" joint="middle_mcp" class="hand" ctrlrange="-0.3 1.6"/>
     <position name="middle_pip_act" joint="middle_pip" class="hand" ctrlrange="0 1.6"/>
+    <position name="ring_abd_act" joint="ring_abd" class="hand" ctrlrange="{-ABD_RANGE} {ABD_RANGE}"/>
+    <position name="ring_mcp_act" joint="ring_mcp" class="hand" ctrlrange="-0.3 1.6"/>
+    <position name="ring_pip_act" joint="ring_pip" class="hand" ctrlrange="0 1.6"/>
   </actuator>
 
   <sensor>
     <touch name="index_touch" site="index_tip"/>
     <touch name="middle_touch" site="middle_tip"/>
+    <touch name="ring_touch" site="ring_tip"/>
 {chr(10).join(f'    <jointpos name="{j}_q" joint="{j}"/>' for j in ACT_J)}
 {chr(10).join(f'    <jointvel name="{j}_dq" joint="{j}"/>' for j in ACT_J)}
 {chr(10).join(f'    <actuatorfrc name="{a}_tau" actuator="{a}_act"/>' for a in ACT_J)}
@@ -293,24 +302,33 @@ xml = f"""<!--
   </sensor>
 </mujoco>
 """
-QPITCH = "0.92388 0 0.38268 0"   # palm pitched 45 deg nose-down
-open(os.path.join(out, "thing_hand.xml"), "w").write(
-    xml.replace("@BASE@", f'pos="0 0 0.122" quat="{QPITCH}"').replace("@ROOTJOINT@", '      <freejoint name="root"/>'))
+QPITCH = "0.92388 0 0.38268 0"   # palm pitched 45 deg nose-down (fixed inspection only)
+PLANAR_ROOT = """      <joint name="root_x" type="slide" axis="1 0 0" damping="0"/>
+      <joint name="root_z" type="slide" axis="0 0 1" damping="0"/>
+      <joint name="root_pitch" type="hinge" axis="0 1 0" range="-1.2 1.2" damping="0.02"/>"""
+if PLANAR_BASE:
+    open(os.path.join(out, "thing_hand.xml"), "w").write(
+        xml.replace("@BASE@", "").replace("@ROOTJOINT@", PLANAR_ROOT))
+else:
+    open(os.path.join(out, "thing_hand.xml"), "w").write(
+        xml.replace("@BASE@", f'pos="0 0 0.122" quat="{QPITCH}"').replace("@ROOTJOINT@", '      <freejoint name="root"/>'))
 open(os.path.join(out, "thing_hand_fixed.xml"), "w").write(
     xml.replace("@BASE@", f'pos="0 0 0.30" quat="{QPITCH}"').replace("@ROOTJOINT@", "      <!-- base fixed to the world (inspection) -->")
        .replace('<mujoco model="thing_hand">', '<mujoco model="thing_hand_fixed">'))
 
-# qpos order: root(3), then joints in tree order: thumb, index, middle, ring, pinky (3 each)
-# Nominal double-support stance (found by search + checked in sim with STUB_CONTACT=False):
-# palm pitched 45 deg nose-down, index tip 1.5 cm ahead of the COM, middle tip 1.5 cm behind;
-# chosen to maximize the margin to joint limits (>= 0.6 rad on every actuated joint).
+# Tall three-finger stand (index/middle/ring): CoM in tip triangle, palm ~10 cm.
 # (abd, mcp, pip, dip)
-stand = {"index": (0.0, 0.30, 0.85, 0.85 * COUPLE), "middle": (0.0, 1.00, 0.60, 0.60 * COUPLE)}
+stand = {
+    "index": (-0.0727, 0.7260, 0.0632, 0.0632 * COUPLE),
+    "middle": (-0.1129, 0.9953, 0.1237, 0.1237 * COUPLE),
+    "ring": (-0.1500, 0.9500, 0.1000, 0.1000 * COUPLE),
+}
 qf = []
 for fname in FINGERS:
     if fname in stand: qf += list(stand[fname])
-q = [0, 0, 0.122, 0.92388, 0, 0.38268, 0] + qf          # free joint: pos(3) + quat(4)
-ctrl = [*stand["index"][:3], *stand["middle"][:3]]
+# Planar qpos: root_x, root_z, root_pitch, then finger joints in tree order.
+q = [-0.0781, 0.1377, 0.8402] + qf
+ctrl = [*stand["index"][:3], *stand["middle"][:3], *stand["ring"][:3]]
 scene = f"""<mujoco model="thing_hand scene">
   <include file="thing_hand.xml"/>
   <statistic center="0.05 0 0.05" extent="0.3"/>
@@ -327,7 +345,8 @@ scene = f"""<mujoco model="thing_hand scene">
   <worldbody>
     <light pos="0.3 -0.3 1.2" dir="-0.2 0.2 -1" directional="true"/>
     <!-- Floor friction (first number) is the knob for the friction experiments. -->
-    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" friction="1.0 0.005 0.0001"/>
+    <!-- priority=1 so floor µ wins over tip class="col" µ=1.0 (MuJoCo max-combine). -->
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane" friction="1.0 0.005 0.0001" priority="1"/>
   </worldbody>
   <keyframe>
     <key name="stand" qpos="{" ".join(f"{v:.4f}" for v in q)}" ctrl="{" ".join(f"{v:.4f}" for v in ctrl)}"/>

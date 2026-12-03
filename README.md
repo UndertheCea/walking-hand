@@ -1,78 +1,132 @@
 # Walking Hand
 
-Making a five-finger robotic hand walk on its index and middle fingers in MuJoCo. We compare a fixed-gait impedance controller against pure RL and tactile-aware RL (PPO). The plan and progress are in [roadmap.md](roadmap.md).
+Make a five-finger robotic hand walk in MuJoCo. Classical stand/walk baselines are done; next is RL (pure PPO and tactile PPO) on the same env. Plan and status: [roadmap.md](roadmap.md).
+
+## Controllers (classical baseline — ready)
+
+| | Planar / locked (`WalkingHand-v1`) | Spatial / unlocked (`WalkingHand-v2`) |
+| --- | --- | --- |
+| Stand | `Stand2DController` — lean / gyro PD | `Stand3DController` — lean + CoM / Jacobian / height |
+| Walk | `Walk2DController` — elevated tip IK | `Walk3DController` — force-MPC + Bézier tripod |
+| Script | `scripts/run_2d.py` | `scripts/run_3d.py` |
+| Fingers | 2 walking (index+middle; ring curled) | 3 walking (index+middle+ring) |
+
+Python class names cannot start with a digit; these mean 2DStand / 2DWalk / 3DStand / 3DWalk.
+
+**Impedance:** high-level controllers output joint targets `q_des`. Low-level tracking is MuJoCo position actuators (`kp=8`, `kv=0.15`). An explicit Python impedance law is still deferred until torque actuators (see roadmap Phase 1).
+
+```bash
+export PYTHONPATH=.
+source .venv/bin/activate   # or: docker compose run --rm mujoco ...
+
+python scripts/run_2d.py                      # planar walk (default), 60 s
+python scripts/run_2d.py --mode stand
+python scripts/run_2d.py --mode walk --push
+python scripts/run_2d.py --sweep --out runs/2d
+
+python scripts/run_3d.py                      # spatial walk (default), 60 s
+python scripts/run_3d.py --mode stand
+python scripts/run_3d.py --mode walk --push --sweep
+mjpython scripts/run_3d.py --render           # live viewer (macOS)
+
+# Palm desired vs actual + CoM vs support polygon plots
+python scripts/diagnose_walk.py --dim 2 --seconds 20 --out runs/diag_2d
+python scripts/diagnose_walk.py --dim 3 --seconds 20 --out runs/diag_3d
+```
+
+## For RL teammates (Phase 3)
+
+Classical baselines are stable enough to compare against. Suggested next work:
+
+1. **Pure PPO** on `WalkingHand-v2` (spatial) and/or `WalkingHand-v1` (planar).
+2. **Tactile PPO** on `WalkingHandTactile-v2` / `v1` — same policy/actions, + fingertip touch in obs.
+3. Optional **residual PPO** around stand: `scripts/train_residual_ppo.py` (`Stand3DController` + residual).
+
+Shared rules (see `CLAUDE.md`):
+
+- Same env version, limits, friction/push randomization for both RL policies.
+- Training branches: `train/<name>-<topic>`; rebase after any `[ENV]` merge.
+- Keep checkpoints out of git (`runs/`, `checkpoints/`, … already gitignored).
+- Record env id + git hash with every result.
+
+```bash
+# residual around Stand3D (needs stable-baselines3)
+pip install stable-baselines3
+python scripts/train_residual_ppo.py --base-mode spatial --timesteps 100000 --out runs/residual_ppo
+```
 
 ## Repository layout
 
 ```
-docker/Dockerfile            Python 3.12 + MuJoCo 3.17.0, with GUI and offscreen rendering libraries
-docker-compose.yml           builds the image and opens the MuJoCo viewer
-requirements.txt             Python dependencies installed in the image
-models/thing_hand/           the "Thing" hand model (MJCF) and its scenes
-walking_hand/                Gymnasium environments (WalkingHand-v0, WalkingHandTactile-v0)
-scripts/view.py              open a scene in the interactive viewer, starting from a keyframe
-scripts/render.py            render a scene offscreen to a PNG
-scripts/check_env.py         API checks and sample rollouts for the environments
-roadmap.md                   project plan
+docker/                      MuJoCo 3.17.0 image + viewer
+models/thing_hand/           Thing hand MJCF (planar / spatial / free)
+walking_hand/
+  envs/                      Gymnasium ThingHandWalkEnv
+  baseline/
+    stand2d.py               Stand2DController
+    stand3d.py               Stand3DController (+ ResidualPolicyWrapper)
+    walk2d.py                Walk2DController
+    walk3d.py                Walk3DController
+    finger_ik.py             Tip Jacobian IK
+    force_mpc.py             CoM → tip GRFs (3D walk)
+    viewer_markers.py        Optional 3D viewer overlays
+scripts/
+  run_2d.py / run_3d.py      Classical stand/walk eval
+  diagnose_walk.py           Palm desired vs actual + CoM vs support plots
+  train_residual_ppo.py      Residual PPO around Stand3D
+  check_env.py / view.py / render.py
+configs/3d_balance.yaml      Spatial eval defaults
+roadmap.md                   Plan, phases, env changelog
+CLAUDE.md                    Contributor / agent workflow
 ```
 
-## Gymnasium environments (`walking_hand/`)
+## Gymnasium environments
 
 ```python
 import gymnasium as gym
-import walking_hand  # registers the envs
+import walking_hand  # registers envs
 
-env = gym.make("WalkingHandTactile-v0")              # or "WalkingHand-v0"
-obs, info = env.reset(seed=0)
-obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+env = gym.make("WalkingHand-v1")                         # planar, finger_config=2
+env = gym.make("WalkingHand-v2")                         # spatial (default), 3 fingers
+env = gym.make("WalkingHandTactile-v2")                   # + fingertip touch
+env = gym.make("WalkingHand-v2", base_mode="spatial", max_episode_steps=3000)
 ```
-
-Both ids use the same class, `ThingHandWalkEnv`, and differ only in the observation. With the same seed and actions they produce identical physics, which is what the pure RL vs tactile RL comparison needs.
 
 | | |
 | --- | --- |
-| Action | 6 values in [-1, 1], mapped onto the position actuators' ranges (index and middle: abd, mcp, pip). 50 Hz control (`frame_skip=10` × 2 ms). |
-| Observation (28) | 6 joint angles, 6 joint velocities, gravity direction in the palm frame (3), palm angular velocity (3), base linear velocity in the palm frame (3), palm height (1), previous action (6) |
-| Tactile extra (2) | `log1p` of the index and middle fingertip touch forces |
-| Reward | `20·vx + 0.05 alive − 1e-3·Σtorque² − 1e-2·Σ(Δaction)² − 0.1·(1 − upright)`; `vx` is the base's forward (+x) velocity. All weights are constructor arguments. |
-| Termination | palm height < 3 cm, or the back of the hand tilts more than about 72° from vertical (`upright < 0.3`) |
-| Truncation | 1000 steps (20 s) |
-| Start | `stand` keyframe plus ±0.02 rad joint noise |
+| Action | **9** values in [-1, 1] → position actuators (index/middle/ring × abd, mcp, pip). With `finger_config="2"`, ring actuators are held at the curled pose. 50 Hz (`frame_skip=10` × 2 ms). |
+| Obs v1 | `2n + 10 + n` with `n=9` → **37**: q(9), qd(9), g_palm(3), gyro(3), v_palm(3), height(1), prev_action(9) |
+| Obs v2 | v1 + **7** → **44**: roll/pitch(2), CoM−support xy(2), contact flags(3) |
+| Tactile | + touch channels (`log1p` fingertip forces); `WalkingHandTactile-v2` obs **47** |
+| Reward (v1) | `20·vx + 0.05 alive − 1e-3·Σtorque² − 1e-2·Σ(Δaction)² − 0.1·(1 − upright)` |
+| Reward (v2 extras) | lateral vel, angvel, CoM-lateral, height track, contact, palm-drag (enabled on v2 defaults) |
+| Termination | palm height &lt; 3 cm, or `upright &lt; 0.3` |
+| Truncation default | 1000 steps (20 s); baseline scripts override to **3000** (60 s) |
+| Start | `stand` keyframe + small joint noise |
 
-Options for the experiments (pass to `gym.make` as keywords):
-
-- `friction_range=(0.3, 1.5)` randomizes floor friction each reset. `env.reset(options={"friction": 0.2})` sets it exactly, for evaluation on unseen values.
-- `push_force_range=(0.2, 0.8)` applies horizontal pushes (N) to the palm every 1–3 s (`push_interval_range`) for 0.1 s (`push_duration`). `info["pushing"]` marks the pushed steps.
-- `stub_contact=True` lets the forearm stub touch the floor as a third support.
-- `render_mode="rgb_array"` for video frames (`MUJOCO_GL=osmesa` in the container), or `"human"` for the live viewer.
-
-`info` carries `x_position`, `x_velocity`, `palm_height`, `upright`, `touch`, `friction` and each reward term.
-
-Check everything with:
+Useful `gym.make` kwargs: `base_mode`, `finger_config` (`"2"`/`"3"`), `friction_range`, `push_force_range`, `push_axis`, `max_episode_steps`, `render_mode`.
 
 ```bash
 docker compose run --rm mujoco python -W ignore scripts/check_env.py
 ```
 
-Current behaviour: holding the `stand` pose, the hand falls over within about 0.3 s (14–17 steps), so a policy has to balance from the first step. The `stand` keyframe is not statically balanced.
+## Assumptions
+
+- DIP passively coupled at 0.7·PIP.
+- Position actuators stand in for the impedance layer until torque motors land.
+- Palm mass: 0.226 kg (2F) / 0.280 kg (3F).
+- Tall palm (~10 cm) is success; palm-on-floor crouch / drag counts as failure for spatial eval.
 
 ## The Thing hand (`models/thing_hand/`)
 
-A realistic right hand built from the MakeHuman base mesh (CC0, see `LICENSE_makehuman_assets_CC0.md`). The skinned visual mesh is embedded in the XML, so there are no separate mesh files.
-
 | File | Contents |
 | --- | --- |
-| `thing_hand.xml` | the hand with a 6-DOF free base |
-| `thing_hand_fixed.xml` | the same hand bolted 30 cm above the floor |
-| `scene.xml` | floor + free hand + `stand` keyframe |
-| `scene_inspect.xml` | floor + fixed hand, gravity off, `stand_pose` keyframe |
-| `build_hand.py` | regenerates the four XML files from MakeHuman data (`python build_hand.py <makehuman/data> <out dir>`) |
-| `check_joints.py` | joint, contact and actuator sanity checks |
+| `thing_hand.xml` | planar base (slide x/z, pitch) |
+| `thing_hand_spatial.xml` | xyz + yaw/pitch/roll |
+| `thing_hand_free.xml` | freejoint base |
+| `scene*.xml` | floor + hand + `stand` keyframe |
+| `build_hand.py` | regenerates planar XML |
+| `generate_base_variants.py` | derives spatial/free from planar |
+| `check_joints.py` | joint / contact / actuator checks |
 
-Frame: x is the finger and walking direction, y the thumb side, z the back of the hand.
-
-Actuated: index and middle fingers, each with MCP abduction, MCP flexion and PIP flexion, so 6 position actuators (`kp=8`, `kv=0.15`, force limit ±1). Each DIP joint is coupled to its PIP joint at 0.7 through an equality constraint. Thumb, ring and pinky are rigid and curled.
-
-Sensors: fingertip touch (`index_touch`, `middle_touch`), joint positions, velocities and actuator forces for the 6 actuated joints, and a palm IMU (orientation, gyro, accelerometer, position).
-
-`build_hand.py` is the source of the XML files. Change parameters there (masses, gains, `STUB_CONTACT`, coupling ratio) and regenerate rather than editing the XML by hand.
+Frame: +x walk direction, +y thumb side, +z back of hand. Regenerate planar with `build_hand.py`, then run `generate_base_variants.py`.
