@@ -53,9 +53,10 @@ jobs:
           changed=$(git diff --name-only "$BASE"..."$HEAD")
           echo "Changed files:"; echo "$changed" | sed 's/^/  /'
 
-          # Env side: anything that changes the simulation or the env, plus the env tooling scripts.
-          env_re='^(models/|walking_hand/|docker/|requirements\.txt$|docker-compose\.yml$|\.dockerignore$|scripts/(check_env|view|render)\.py$)'
-          # Docs and CI belong to neither side.
+          # Env side (must match CLAUDE.md rule 3): sim/models, envs package, env
+          # registration, docker/deps, and env tooling scripts. Classical
+          # controllers under walking_hand/baseline/ are training/baseline work.
+          env_re='^(models/|walking_hand/envs/|walking_hand/__init__\.py$|docker/|requirements\.txt$|docker-compose\.yml$|\.dockerignore$|scripts/(check_env|view|render)\.py$)'
           # Docs, CI, and repo meta belong to neither side.
           docs_re='(\.md$|^\.github/|^\.gitignore$)'
           env_files=$(echo "$changed" | grep -E "$env_re" || true)
