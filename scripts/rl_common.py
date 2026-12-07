@@ -213,11 +213,23 @@ def base_joint_ids(u):
             if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j) >= 0 and m.jnt_limited[m.joint(j).id]}
 
 
-def make_guard_wrapper(mode="terminate", penalty=1.0, palm_drag=True):
-    """Factory for SB3's make_vec_env(wrapper_class=...): see BaseLimitGuard."""
-    def wrap(env):
-        return BaseLimitGuard(env, mode=mode, penalty=penalty, palm_drag=palm_drag)
-    return wrap
+class GuardedEnv:
+    """Env factory for SB3's make_vec_env(env_id=GuardedEnv(...)): gym.make + BaseLimitGuard.
+
+    Passing this as env_id (not wrapper_class) puts the guard INSIDE SB3's Monitor, so Monitor
+    sees guard terminations. With wrapper_class the guard sat outside Monitor: episodes ended by
+    the guard were never recorded, rollout/ep_len_mean ignored them, and EvalCallback waited
+    forever for Monitor episodes (training hung at the first evaluation). A top-level class so it
+    pickles into SubprocVecEnv workers.
+    """
+
+    def __init__(self, env_id, mode="terminate", penalty=1.0, palm_drag=True):
+        self.env_id, self.mode, self.penalty, self.palm_drag = env_id, mode, penalty, palm_drag
+
+    def __call__(self, **env_kwargs):
+        env = make_env(self.env_id, {k: v for k, v in env_kwargs.items() if k != "max_episode_steps"},
+                       max_episode_steps=env_kwargs.get("max_episode_steps"))
+        return BaseLimitGuard(env, mode=self.mode, penalty=self.penalty, palm_drag=self.palm_drag)
 
 
 def _guard_class():

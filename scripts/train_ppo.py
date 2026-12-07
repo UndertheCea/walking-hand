@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
-from rl_common import REPO_ROOT, make_guard_wrapper, parse_kv, provenance, save_json, to_tuple_ranges
+from rl_common import REPO_ROOT, GuardedEnv, parse_kv, provenance, save_json, to_tuple_ranges
 
 # Module level on purpose: Windows worker processes re-import this file (not main()),
 # and they need the env ids registered before gym.make runs inside them.
@@ -185,16 +185,17 @@ def main():
 
     torch.set_num_threads(args.torch_threads)  # many env processes + one small MLP: avoid oversubscription
     vec_cls = DummyVecEnv if (args.dummy_vec or args.n_envs == 1) else SubprocVecEnv
-    guard = make_guard_wrapper(args.limit_guard, args.limit_penalty, not args.no_palm_drag_guard)
+    # Guard inside Monitor (see GuardedEnv), so episodes the guard ends are recorded and evaluated.
+    guarded = GuardedEnv(args.env, args.limit_guard, args.limit_penalty, not args.no_palm_drag_guard)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
-    venv = make_vec_env(args.env, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,
-                        env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs}, wrapper_class=guard)
+    venv = make_vec_env(guarded, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,
+                        env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs})
     venv = VecNormalize(venv, norm_obs=True, norm_reward=not args.no_norm_reward, clip_obs=10.0, gamma=args.gamma)
 
     callbacks = [WalkInfoCallback()]
     if args.eval_every > 0:
-        eval_env = make_vec_env(args.env, n_envs=1, seed=args.seed + 10_000, vec_env_cls=DummyVecEnv,
-                                env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs}, wrapper_class=guard)
+        eval_env = make_vec_env(guarded, n_envs=1, seed=args.seed + 10_000, vec_env_cls=DummyVecEnv,
+                                env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs})
         eval_env = VecNormalize(eval_env, norm_obs=True, norm_reward=False, clip_obs=10.0, training=False)
         callbacks.append(EvalCallback(
             eval_env,
