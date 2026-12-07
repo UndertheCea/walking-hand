@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
-from rl_common import REPO_ROOT, parse_kv, provenance, save_json, to_tuple_ranges
+from rl_common import REPO_ROOT, make_guard_wrapper, parse_kv, provenance, save_json, to_tuple_ranges
 
 # Module level on purpose: Windows worker processes re-import this file (not main()),
 # and they need the env ids registered before gym.make runs inside them.
@@ -47,6 +47,10 @@ def build_parser():
     ap.add_argument("--dummy-vec", action="store_true", help="run all envs in the main process (debugging)")
     ap.add_argument("--out", default=str(REPO_ROOT / "runs"), help="parent folder for run directories")
     ap.add_argument("--name", default=None, help="run folder name (default: <env>_s<seed>_<time>)")
+    ap.add_argument("--config", default=None,
+                    help="frozen settings file (configs/*.json): its keys set the defaults of these options;"
+                         " options given on the command line still win and are recorded")
+    ap.add_argument("--skip-preflight", action="store_true", help="train even if preflight.py reports FAIL")
 
     g = ap.add_argument_group("environment (identical for pure and tactile RL)")
     g.add_argument("--friction-range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
@@ -55,6 +59,14 @@ def build_parser():
                    help="random horizontal pushes on the palm, newtons")
     g.add_argument("--env-kwarg", action="append", metavar="KEY=VALUE",
                    help="any other ThingHandWalkEnv argument, e.g. alive_bonus=0.2 (repeatable)")
+    g.add_argument("--limit-guard", default="terminate", choices=["terminate", "penalty", "off"],
+                   help="BaseLimitGuard: end the episode (or penalize) when a base rotation joint presses on its"
+                        " range limit, so the policy cannot lean on it (training only; eval measures it)")
+    g.add_argument("--limit-penalty", type=float, default=1.0, help="per-step penalty for --limit-guard penalty")
+    g.add_argument("--no-palm-drag-guard", action="store_true",
+                   help="do not end episodes when the palm drags on the floor")
+    g.add_argument("--max-episode-steps", type=int, default=None,
+                   help="training episode length (default: the env's registered limit, 1000 = 20 s)")
 
     p = ap.add_argument_group("PPO")
     p.add_argument("--lr", type=float, default=3e-4)
@@ -83,6 +95,28 @@ def build_parser():
     return ap
 
 
+def parse_args(argv=None):
+    """Parse twice: first to find --config, then with the config file's values as defaults."""
+    ap = build_parser()
+    pre, _ = ap.parse_known_args(argv)
+    file_cfg = {}
+    if pre.config:
+        import json
+
+        file_cfg = json.loads(Path(pre.config).read_text(encoding="utf-8"))
+        known = {a.dest for a in ap._actions}
+        unknown = sorted(k for k in file_cfg if k not in known and not k.startswith("_"))
+        if unknown:
+            raise SystemExit(f"{pre.config}: unknown keys {unknown}")
+        ap.set_defaults(**{k: v for k, v in file_cfg.items() if not k.startswith("_")})
+    args = ap.parse_args(argv)
+    # Record which settings differ from the frozen file (command-line overrides).
+    args._overrides = {k: getattr(args, k) for k, v in file_cfg.items()
+                       if not k.startswith("_") and getattr(args, k) != v}
+    args._file_cfg = file_cfg
+    return args
+
+
 def env_kwargs_from_args(args) -> dict:
     kw = parse_kv(args.env_kwarg)
     if args.friction_range is not None:
@@ -93,7 +127,7 @@ def env_kwargs_from_args(args) -> dict:
 
 
 def main():
-    args = build_parser().parse_args()
+    args = parse_args()
 
     import numpy as np
     import torch
@@ -119,12 +153,15 @@ def main():
                 self.buf["x_velocity"].append(info.get("x_velocity", np.nan))
                 self.buf["palm_height"].append(info.get("palm_height", np.nan))
                 self.buf["upright"].append(info.get("upright", np.nan))
+                self.buf.setdefault("base_limit", []).append(float(info.get("base_limit", False)))
                 touch = info.get("touch")
                 if touch is not None:
                     self.buf["touch_any"].append(float(np.any(np.asarray(touch) > 0)))
                 if done:  # infos of a done step still describe the terminal state (before auto-reset)
                     self.logger.record_mean("walk/episode_distance", x - self.start_x[i])
                     self.logger.record_mean("walk/fell", float(not info.get("TimeLimit.truncated", False)))
+                    self.logger.record_mean("guard/end_base_limit", float(info.get("guard_end") == "base_limit"))
+                    self.logger.record_mean("guard/end_palm_drag", float(info.get("guard_end") == "palm_drag"))
                     self.start_x[i] = None
             return True
 
@@ -134,6 +171,13 @@ def main():
                     self.logger.record(f"walk/{k}", float(np.nanmean(v)))
 
     env_kwargs = env_kwargs_from_args(args)
+
+    import preflight
+
+    checks = preflight.run_checks(args.env, args.limit_guard, args.config)
+    if not preflight.report(checks) and not args.skip_preflight:
+        raise SystemExit(1)
+
     stamp = time.strftime("%Y%m%d-%H%M%S")
     name = args.name or f"{args.env}_s{args.seed}_{stamp}"
     run_dir = Path(args.out) / name
@@ -141,14 +185,16 @@ def main():
 
     torch.set_num_threads(args.torch_threads)  # many env processes + one small MLP: avoid oversubscription
     vec_cls = DummyVecEnv if (args.dummy_vec or args.n_envs == 1) else SubprocVecEnv
+    guard = make_guard_wrapper(args.limit_guard, args.limit_penalty, not args.no_palm_drag_guard)
+    gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
     venv = make_vec_env(args.env, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,
-                        env_kwargs=to_tuple_ranges(env_kwargs))
+                        env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs}, wrapper_class=guard)
     venv = VecNormalize(venv, norm_obs=True, norm_reward=not args.no_norm_reward, clip_obs=10.0, gamma=args.gamma)
 
     callbacks = [WalkInfoCallback()]
     if args.eval_every > 0:
         eval_env = make_vec_env(args.env, n_envs=1, seed=args.seed + 10_000, vec_env_cls=DummyVecEnv,
-                                env_kwargs=to_tuple_ranges(env_kwargs))
+                                env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs}, wrapper_class=guard)
         eval_env = VecNormalize(eval_env, norm_obs=True, norm_reward=False, clip_obs=10.0, training=False)
         callbacks.append(EvalCallback(
             eval_env,
@@ -184,8 +230,16 @@ def main():
         "total_steps": args.total_steps,
         "n_envs": args.n_envs,
         "norm_reward": not args.no_norm_reward,
+        "guard": {"limit_guard": args.limit_guard, "limit_penalty": args.limit_penalty,
+                  "palm_drag": not args.no_palm_drag_guard},
+        "max_episode_steps": args.max_episode_steps,
+        "config_file": args.config,
+        "config_file_contents": args._file_cfg,
+        "overrides_of_config_file": args._overrides,
+        "preflight": checks,
+        "preflight_skipped": bool(args.skip_preflight),
         "ppo": ppo_kwargs,
-        "command_args": vars(args),
+        "command_args": {k: v for k, v in vars(args).items() if not k.startswith("_")},
         **provenance(),
     }
     save_json(run_dir / "config.json", config)

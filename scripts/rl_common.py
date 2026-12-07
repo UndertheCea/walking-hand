@@ -92,7 +92,8 @@ def to_tuple_ranges(kwargs: dict) -> dict:
     return {k: (tuple(v) if k.endswith("_range") and isinstance(v, list) else v) for k, v in kwargs.items()}
 
 
-def make_env(env_id: str, env_kwargs: dict | None = None, render_mode: str | None = None):
+def make_env(env_id: str, env_kwargs: dict | None = None, render_mode: str | None = None,
+             max_episode_steps: int | None = None):
     import gymnasium as gym
 
     import walking_hand  # noqa: F401  (registers the envs)
@@ -100,6 +101,8 @@ def make_env(env_id: str, env_kwargs: dict | None = None, render_mode: str | Non
     kw = to_tuple_ranges(dict(env_kwargs or {}))
     if render_mode is not None:
         kw["render_mode"] = render_mode
+    if max_episode_steps is not None:
+        kw["max_episode_steps"] = max_episode_steps  # gym.make argument, not an env kwarg
     return gym.make(env_id, **kw)
 
 
@@ -177,3 +180,89 @@ class RandomPolicy:
 
     def act(self, obs, env=None):
         return self.space.sample()
+
+
+# --------------------------------------------------------------------------- anti-exploit guard
+BASE_ROTATION_JOINTS = ("root_pitch", "root_roll", "root_yaw")
+
+
+def base_limit_state(u, joint_ids):
+    """Return {joint name: limit torque (N*m)} for base rotation joints whose range limit is active.
+
+    A joint range limit pushing back is support that does not come from the fingertips.
+    """
+    import mujoco
+
+    d = u.data
+    out = {}
+    for name, jid in joint_ids.items():
+        tau = 0.0
+        for k in range(d.nefc):
+            if d.efc_type[k] == mujoco.mjtConstraint.mjCNSTR_LIMIT_JOINT and d.efc_id[k] == jid:
+                tau += float(d.efc_force[k])
+        if tau != 0.0:
+            out[name] = tau
+    return out
+
+
+def base_joint_ids(u):
+    import mujoco
+
+    m = u.model
+    return {j: m.joint(j).id for j in BASE_ROTATION_JOINTS
+            if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j) >= 0 and m.jnt_limited[m.joint(j).id]}
+
+
+def make_guard_wrapper(mode="terminate", penalty=1.0, palm_drag=True):
+    """Factory for SB3's make_vec_env(wrapper_class=...): see BaseLimitGuard."""
+    def wrap(env):
+        return BaseLimitGuard(env, mode=mode, penalty=penalty, palm_drag=palm_drag)
+    return wrap
+
+
+def _guard_class():
+    import gymnasium as gym
+
+    class _BaseLimitGuard(gym.Wrapper):
+        """Training-side rule: the hand may not lean on a base joint limit or drag its palm.
+
+        mode="terminate": the episode ends (terminated=True) the first step a base rotation joint
+            (root_pitch / root_roll / root_yaw) presses on its range limit, so leaning on the limit
+            can never pay. "penalty": reward -= penalty per step on the limit instead. "off": no rule.
+        palm_drag=True: also end the episode when the env reports palm_dragging (same failure
+            definition as scripts/run_3d.py).
+        Adds info["base_limit"] (bool), info["base_limit_torque"] (N*m) and info["guard_end"]
+        (None, "base_limit" or "palm_drag"). Evaluation does NOT use this wrapper; it measures limit
+        use as a metric instead.
+        """
+
+        def __init__(self, env, mode="terminate", penalty=1.0, palm_drag=True):
+            super().__init__(env)
+            if mode not in ("terminate", "penalty", "off"):
+                raise ValueError(f"unknown guard mode {mode!r}")
+            self.mode, self.penalty, self.palm_drag = mode, float(penalty), bool(palm_drag)
+            self.joint_ids = base_joint_ids(env.unwrapped)
+
+        def step(self, action):
+            obs, reward, terminated, truncated, info = self.env.step(action)
+            lim = base_limit_state(self.env.unwrapped, self.joint_ids)
+            on_limit = bool(lim)
+            info["base_limit"] = on_limit
+            info["base_limit_torque"] = float(sum(abs(t) for t in lim.values()))
+            info["guard_end"] = None
+            if self.mode != "off" and on_limit:
+                if self.mode == "terminate":
+                    terminated = True
+                    info["guard_end"] = "base_limit"
+                else:
+                    reward -= self.penalty
+            if self.mode != "off" and self.palm_drag and info.get("palm_dragging", 0) and not terminated:
+                terminated = True
+                info["guard_end"] = "palm_drag"
+            return obs, reward, terminated, truncated, info
+
+    return _BaseLimitGuard
+
+
+def BaseLimitGuard(env, **kw):  # noqa: N802  (class built lazily so importing rl_common needs no gymnasium)
+    return _guard_class()(env, **kw)
