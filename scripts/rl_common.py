@@ -223,37 +223,52 @@ class GuardedEnv:
     pickles into SubprocVecEnv workers.
     """
 
-    def __init__(self, env_id, mode="terminate", penalty=1.0, palm_drag=True):
-        self.env_id, self.mode, self.penalty, self.palm_drag = env_id, mode, penalty, palm_drag
+    def __init__(self, env_id, **guard_kwargs):
+        self.env_id, self.guard_kwargs = env_id, guard_kwargs
 
     def __call__(self, **env_kwargs):
         env = make_env(self.env_id, {k: v for k, v in env_kwargs.items() if k != "max_episode_steps"},
                        max_episode_steps=env_kwargs.get("max_episode_steps"))
-        return BaseLimitGuard(env, mode=self.mode, penalty=self.penalty, palm_drag=self.palm_drag)
+        return BaseLimitGuard(env, **self.guard_kwargs)
 
 
 def _guard_class():
     import gymnasium as gym
 
     class _BaseLimitGuard(gym.Wrapper):
-        """Training-side rule: the hand may not lean on a base joint limit or drag its palm.
+        """Training-side rules: no leaning on a base joint limit, no palm drag, walking rules R1-R3.
 
         mode="terminate": the episode ends (terminated=True) the first step a base rotation joint
             (root_pitch / root_roll / root_yaw) presses on its range limit, so leaning on the limit
             can never pay. "penalty": reward -= penalty per step on the limit instead. "off": no rule.
         palm_drag=True: also end the episode when the env reports palm_dragging (same failure
             definition as scripts/run_3d.py).
-        Adds info["base_limit"] (bool), info["base_limit_torque"] (N*m) and info["guard_end"]
-        (None, "base_limit" or "palm_drag"). Evaluation does NOT use this wrapper; it measures limit
-        use as a metric instead.
+        flight / nontip ("terminate" | "off"): R1 / R3 of GaitTracker end the episode.
+        alternation ("penalty" | "terminate" | "off"): R2; "penalty" subtracts alternation_penalty per
+            same-finger repeat (default while learning; switch to "terminate" once the policy alternates).
+        Adds info["base_limit"] (bool), info["base_limit_torque"] (N*m), gait fields and
+        info["guard_end"] (None, "base_limit", "palm_drag", "flight", "non_tip" or "alternation").
+        Evaluation does NOT use this wrapper; it measures the same rules as metrics instead.
         """
 
-        def __init__(self, env, mode="terminate", penalty=1.0, palm_drag=True):
+        def __init__(self, env, mode="terminate", penalty=1.0, palm_drag=True, flight="terminate",
+                     nontip="terminate", alternation="penalty", alternation_penalty=1.0):
             super().__init__(env)
-            if mode not in ("terminate", "penalty", "off"):
-                raise ValueError(f"unknown guard mode {mode!r}")
+            for name, val, ok in (("mode", mode, ("terminate", "penalty", "off")),
+                                  ("flight", flight, ("terminate", "off")), ("nontip", nontip, ("terminate", "off")),
+                                  ("alternation", alternation, ("terminate", "penalty", "off"))):
+                if val not in ok:
+                    raise ValueError(f"unknown {name} mode {val!r}")
             self.mode, self.penalty, self.palm_drag = mode, float(penalty), bool(palm_drag)
+            self.flight, self.nontip = flight, nontip
+            self.alternation, self.alternation_penalty = alternation, float(alternation_penalty)
             self.joint_ids = base_joint_ids(env.unwrapped)
+            self.gait = GaitTracker(env.unwrapped)
+
+        def reset(self, **kwargs):
+            out = self.env.reset(**kwargs)
+            self.gait.reset()
+            return out
 
         def step(self, action):
             obs, reward, terminated, truncated, info = self.env.step(action)
@@ -271,6 +286,21 @@ def _guard_class():
             if self.mode != "off" and self.palm_drag and info.get("palm_dragging", 0) and not terminated:
                 terminated = True
                 info["guard_end"] = "palm_drag"
+            g = self.gait.update()
+            info["gait_flight_run"], info["gait_steps"] = g["flight_run"], len(g["steps"])
+            info["gait_repeat"], info["gait_nontip"] = g["repeat"], g["nontip"]
+            if self.flight == "terminate" and g["flight"] and not terminated:      # R1
+                terminated = True
+                info["guard_end"] = "flight"
+            if self.nontip == "terminate" and g["nontip"] and not terminated:      # R3
+                terminated = True
+                info["guard_end"] = "non_tip"
+            if g["repeat"] and self.alternation != "off":                          # R2
+                if self.alternation == "terminate" and not terminated:
+                    terminated = True
+                    info["guard_end"] = "alternation"
+                elif self.alternation == "penalty":
+                    reward -= self.alternation_penalty
             return obs, reward, terminated, truncated, info
 
     return _BaseLimitGuard
@@ -278,3 +308,75 @@ def _guard_class():
 
 def BaseLimitGuard(env, **kw):  # noqa: N802  (class built lazily so importing rl_common needs no gymnasium)
     return _guard_class()(env, **kw)
+
+
+# --------------------------------------------------------------------------- walking rules (R1-R3)
+CONTACT_N = 1e-3      # N; a body touches the floor when its floor contacts carry more normal force than this
+FLIGHT_TOL = 1        # R1: allowed control steps with no walking fingertip on the floor (1 step = numerical chatter)
+MIN_SWING = 3         # R2: control steps (0.06 s) a fingertip must be off the floor before a new contact counts as a step
+
+
+class GaitTracker:
+    """Per-step walking-rule bookkeeping; the single definition used by BaseLimitGuard and eval_policy.py.
+
+    Walking (agreed 2026-12-06):
+      R1 no flight: at least one walking fingertip on the floor; a gap of more than FLIGHT_TOL control
+         steps with none is a flight.
+      R2 alternation: a step = a walking fingertip touching down after >= MIN_SWING steps off the floor;
+         the same finger may not take two steps in a row.
+      R3 fingertips only: no other part of the hand carries floor load (> CONTACT_N).
+    "Walking fingertips" are the distal links of the first n_fingers fingers (index, middle[, ring]);
+    a curled finger touching the floor counts as non-fingertip contact.
+    """
+
+    def __init__(self, u):
+        m = u.model
+        self.u = u
+        sites = list(u.tip_sites[: int(getattr(u, "n_fingers", len(u.tip_sites)))])
+        self.walk_bodies = [int(m.site_bodyid[i]) for i in sites]
+        self.names = [m.site(int(i)).name.replace("_tip", "") for i in sites]
+        self.floor = int(u.floor_geom)
+        self.reset()
+
+    def reset(self):
+        self.off = [0] * len(self.walk_bodies)
+        self.flight_run = 0
+        self.last_step = None
+
+    def update(self):
+        """Call once per control step after env.step. Returns a dict describing this step."""
+        import mujoco
+        import numpy as np
+
+        m, d = self.u.model, self.u.data
+        f6 = np.zeros(6)
+        tip_force = [0.0] * len(self.walk_bodies)
+        other, total = 0.0, 0.0
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if self.floor not in (c.geom1, c.geom2):
+                continue
+            g = c.geom2 if c.geom1 == self.floor else c.geom1
+            mujoco.mj_contactForce(m, d, i, f6)
+            fn = max(float(f6[0]), 0.0)
+            total += fn
+            b = int(m.geom_bodyid[g])
+            if b in self.walk_bodies:
+                tip_force[self.walk_bodies.index(b)] += fn
+            else:
+                other += fn
+        on = [f > CONTACT_N for f in tip_force]
+        self.flight_run = 0 if any(on) else self.flight_run + 1
+        steps, repeat = [], False
+        for k, is_on in enumerate(on):
+            if is_on:
+                if self.off[k] >= MIN_SWING:
+                    steps.append(k)
+                    repeat = repeat or (self.last_step == k)
+                    self.last_step = k
+                self.off[k] = 0
+            else:
+                self.off[k] += 1
+        return {"on": on, "flight_run": self.flight_run, "flight": self.flight_run > FLIGHT_TOL,
+                "steps": steps, "repeat": repeat, "nontip_force": other, "total_force": total,
+                "nontip": other > CONTACT_N}

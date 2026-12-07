@@ -29,7 +29,7 @@ Conditions (--conditions, default: all three):
     friction   floor friction in FRICTIONS, including values outside the training range
     push       pushes of fixed magnitude PUSHES (N) every 3-5 s for 0.1 s, nominal friction
 
-Metrics (METRICS_VERSION 6; definitions also in roadmap.md, Phase 4):
+Metrics (METRICS_VERSION 7; definitions also in roadmap.md, Phase 4):
     fall           episode terminated by the env; end_reason says which rule
                    (upright = palm tilted past min_upright, palm_height = palm below min_palm_height)
     distance       forward x travel of the base over the episode (m); speed = distance / duration
@@ -43,6 +43,16 @@ Metrics (METRICS_VERSION 6; definitions also in roadmap.md, Phase 4):
                    root_yaw) presses on its range limit, and the mean limit torque (N*m per step).
                    Leaning on a limit is support that does not come from the fingertips; a
                    controller that really balances on its fingertips should be near 0.
+    walking rules  (rl_common.GaitTracker, the same code as the training guard; contact = floor normal
+                   force > 1 mN on a body)
+                   R1 no flight: flight_violations = gaps of more than 1 control step with no
+                      walking fingertip on the floor; no_tip_contact_frac, max_flight_s
+                   R2 alternation: a step = a walking fingertip touching down after >= 3 steps
+                      (0.06 s) off; alternation_repeat_frac = share of consecutive steps by the
+                      same finger; steps_per_s
+                   R3 fingertips only: nontip_load_frac / nontip_steps_frac = floor load on any
+                      other part (including a curled, non-walking finger)
+                   walk_rules_ok = no R1, R2 or R3 violation in the whole episode
     push recovery  pushes every 3-5 s so 2 s windows never overlap; on a planar base pushes are
                    along +/-x (--push-axis auto). Per push: survived = no termination within
                    2 s after it ends (main metric); peak palm-height / upright drop in that
@@ -69,6 +79,10 @@ Metrics changelog (bump METRICS_VERSION on any change; results of different vers
     v6  2026-12-06  added base-limit support (base_limit_frac, base_limit_torque_mean_Nm, per
                     joint): Walk2D / Walk3D and the hold pose rest on the root_pitch limit
                     (+1.2 rad) 76-99% of the time with 57-107 mN*m
+    v7  2026-12-06  added walking rules R1-R3 (flight, alternation, fingertips only) and
+                    walk_rules_ok. Walk2D: 184 flights of 1-4 steps, 84% same-finger repeats
+                    (index planted and dragged, middle taps); Walk3D: 39% repeats; the first PPO
+                    run hopped on the middle finger (62% no fingertip contact, 98% repeats)
 
 Every condition value uses the same episode seeds (--seed-base + 0..N-1), so
 controllers are compared on identical initial states and push timings.
@@ -91,8 +105,9 @@ import time
 from pathlib import Path
 
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
-from rl_common import (REPO_ROOT, HoldPolicy, PPOPolicy, RandomPolicy, base_joint_ids, base_limit_state,
-                       find_model, json_ready, load_json, make_env, provenance, save_json)
+from rl_common import (FLIGHT_TOL, MIN_SWING, REPO_ROOT, GaitTracker, HoldPolicy, PPOPolicy, RandomPolicy,
+                       base_joint_ids, base_limit_state, find_model, json_ready, load_json, make_env, provenance,
+                       save_json)
 
 FRICTIONS = [0.1, 0.2, 0.3, 0.5, 0.8, 1.0, 1.5, 2.0]
 PUSHES = [0.2, 0.4, 0.6, 0.8, 1.0, 1.2]
@@ -106,7 +121,7 @@ PUSH_INTERVAL_S = (3.0, 5.0) # push condition: time between pushes, longer than 
 PRE_PUSH_WINDOW_S = 1.0      # posture reference: mean palm height and upright over this long before the push
 NOMINAL_WINDOW_STRIDE_S = 0.5  # stride of the matching no-push windows used as the drop baseline
 CONTACT_THRESHOLD = 1e-3     # N; a fingertip counts as in contact above this force (touch and slip alike)
-METRICS_VERSION = 6          # bump whenever a metric definition changes; results of different versions never merge
+METRICS_VERSION = 7         # bump whenever a metric definition changes; results of different versions never merge
 
 
 # --------------------------------------------------------------------------- controllers
@@ -225,9 +240,13 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
     limit_joints = base_joint_ids(u)
     limit_steps = {j: 0 for j in limit_joints}
     limit_any, limit_torque = 0, 0.0
+    gait = GaitTracker(u)  # walking rules R1-R3, same definition as the training guard
+    g_noflight, g_flights, g_maxflight, g_steps, g_repeats, g_nontip_steps = 0, 0, 0, 0, 0, 0
+    g_nontip_force, g_total_force = 0.0, 0.0
 
     obs, info = env.reset(seed=seed, options=reset_options or {})
     ctrl.reset(env)
+    gait.reset()
     dt = u.dt
     x0 = info["x_position"]
     xs, vs, heights, uprights, pushing, drags = [x0], [], [], [], [], []
@@ -257,6 +276,15 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
             limit_steps[j] += 1
         limit_any += bool(lim)
         limit_torque += sum(abs(t) for t in lim.values())
+        gs = gait.update()
+        g_noflight += not any(gs["on"])
+        g_flights += gs["flight_run"] == FLIGHT_TOL + 1  # count each flight once, when it exceeds the tolerance
+        g_maxflight = max(g_maxflight, gs["flight_run"])
+        g_steps += len(gs["steps"])
+        g_repeats += gs["repeat"]
+        g_nontip_steps += gs["nontip"]
+        g_nontip_force += gs["nontip_force"]
+        g_total_force += gs["total_force"]
         if frames is not None:
             frames.append(env.render())
 
@@ -276,6 +304,15 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
         "base_limit_torque_mean_Nm": limit_torque / steps if steps else 0.0,
         **{f"base_limit_frac_{j}": (limit_steps[j] / steps if steps else 0.0) for j in limit_joints},
         "min_upright": float(np.min(uprights)) if uprights else math.nan,
+        # walking rules (R1 no flight, R2 alternation, R3 fingertips only)
+        "no_tip_contact_frac": g_noflight / steps if steps else 0.0,
+        "flight_violations": g_flights,
+        "max_flight_s": g_maxflight * dt,
+        "steps_per_s": g_steps / (steps * dt) if steps else 0.0,
+        "alternation_repeat_frac": g_repeats / max(g_steps - 1, 1),
+        "nontip_steps_frac": g_nontip_steps / steps if steps else 0.0,
+        "nontip_load_frac": g_nontip_force / g_total_force if g_total_force else 0.0,
+        "walk_rules_ok": bool(g_flights == 0 and g_repeats == 0 and g_nontip_steps == 0),
         "slip_total_m": float(slip.sum()),
         "slip_speed_in_contact_mps": (float(slip.sum() / (slip_steps.sum() * dt)) if slip_steps.sum() else 0.0),
         "slip_per_m_walked": float(slip.sum() / distance) if distance > 1e-3 else math.nan,
@@ -446,7 +483,8 @@ def ci95(x):
 
 SUMMARY_METRICS = ["fell", "distance_m", "mean_speed_mps", "slip_total_m", "slip_per_m_walked",
                    "mean_palm_height_m", "min_palm_height_m", "palm_drag_frac", "base_limit_frac",
-                   "base_limit_torque_mean_Nm", "push_survival_rate"]
+                   "base_limit_torque_mean_Nm", "push_survival_rate", "walk_rules_ok", "flight_violations",
+                   "no_tip_contact_frac", "steps_per_s", "alternation_repeat_frac", "nontip_load_frac"]
 END_REASONS = ["upright", "palm_height", "roll", "pitch", "other"]
 
 
@@ -620,7 +658,7 @@ def main():
         "controller": label, "env_id": env_id, "env_kwargs": base_kwargs, "episodes": args.episodes,
         "seed_base": args.seed_base, "max_episode_steps": args.max_episode_steps, "push_axis": args.push_axis,
         "stochastic": args.stochastic, "contact_threshold_N": CONTACT_THRESHOLD,
-        "metrics_version": METRICS_VERSION,
+        "metrics_version": METRICS_VERSION, "flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING,
     })
     kept_rows, kept_push = [], []
     cfg_path = out_dir / "eval_config.json"

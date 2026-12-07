@@ -13,6 +13,7 @@ Each check is PASS, WARN or FAIL. Any FAIL stops training unless --skip-prefligh
     clean tree    no uncommitted changes in tracked files, so the recorded git hash is exact    WARN
     env id        a current env id (not the v0 alias; v2 > v1 within a family is fine)          FAIL for v0
     limit guard   BaseLimitGuard on (the hand may not lean on a base joint limit)               WARN if off
+    walk rules    walking-rule guards R1 flight / R2 alternation / R3 non-tip on               WARN if any off
     frozen config started from a configs/*.json file, so tactile RL can reuse the same settings WARN if not
 
 WARN does not stop a run; every result is saved in config.json["preflight"].
@@ -35,7 +36,8 @@ def _git(*args, timeout=20):
     return r.returncode, r.stdout.strip()
 
 
-def run_checks(env_id: str, limit_guard: str, config_file: str | None, fetch: bool = True) -> list[dict]:
+def run_checks(env_id: str, limit_guard: str, config_file: str | None, fetch: bool = True,
+               walk_guards: dict | None = None) -> list[dict]:
     res = []
 
     def add(name, status, msg):
@@ -67,7 +69,7 @@ def run_checks(env_id: str, limit_guard: str, config_file: str | None, fetch: bo
             f"env files changed on this branch: {env_changed} (env changes need their own [ENV] PR)" if env_changed
             else "no env files changed vs origin/main")
         _, main_head = _git("rev-parse", "origin/main")
-        behind = _git("rev-list", "--count", f"HEAD..origin/main")[1]
+        behind = _git("rev-list", "--count", "HEAD..origin/main")[1]
         add("rebased", "PASS" if base == main_head else "WARN",
             ("up to date with origin/main" if base == main_head
              else f"{behind} commit(s) behind origin/main; rebase before reporting results")
@@ -90,6 +92,11 @@ def run_checks(env_id: str, limit_guard: str, config_file: str | None, fetch: bo
     add("limit guard", "PASS" if limit_guard != "off" else "WARN",
         f"--limit-guard {limit_guard}" + ("" if limit_guard != "off" else
                                           ": the policy may learn to lean on a base joint limit"))
+    if walk_guards is not None:
+        off = [k for k, v in walk_guards.items() if v == "off"]
+        add("walk rules", "PASS" if not off else "WARN",
+            ", ".join(f"{k}={v}" for k, v in walk_guards.items())
+            + ("" if not off else f": {off} off, the policy may hop / step with one finger / use non-tip contact"))
     add("frozen config", "PASS" if config_file else "WARN",
         f"from {config_file}" if config_file else "no --config; settings come from command-line defaults")
     return res

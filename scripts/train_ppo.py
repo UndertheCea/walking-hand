@@ -31,7 +31,8 @@ import time
 from pathlib import Path
 
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
-from rl_common import REPO_ROOT, GuardedEnv, parse_kv, provenance, save_json, to_tuple_ranges
+from rl_common import (CONTACT_N, FLIGHT_TOL, MIN_SWING, REPO_ROOT, GuardedEnv, parse_kv, provenance, save_json,
+                       to_tuple_ranges)
 
 # Module level on purpose: Windows worker processes re-import this file (not main()),
 # and they need the env ids registered before gym.make runs inside them.
@@ -65,6 +66,16 @@ def build_parser():
     g.add_argument("--limit-penalty", type=float, default=1.0, help="per-step penalty for --limit-guard penalty")
     g.add_argument("--no-palm-drag-guard", action="store_true",
                    help="do not end episodes when the palm drags on the floor")
+    g.add_argument("--flight-guard", default="terminate", choices=["terminate", "off"],
+                   help="walking rule R1: end the episode when no walking fingertip touches the floor for more"
+                        " than 1 control step (a flight = hopping)")
+    g.add_argument("--nontip-guard", default="terminate", choices=["terminate", "off"],
+                   help="walking rule R3: end the episode when any part other than a walking fingertip carries"
+                        " floor load")
+    g.add_argument("--alternation-guard", default="penalty", choices=["penalty", "terminate", "off"],
+                   help="walking rule R2: the same finger may not step twice in a row; penalty while learning,"
+                        " terminate once the policy alternates")
+    g.add_argument("--alternation-penalty", type=float, default=1.0, help="reward subtracted per R2 violation")
     g.add_argument("--max-episode-steps", type=int, default=None,
                    help="training episode length (default: the env's registered limit, 1000 = 20 s)")
 
@@ -154,14 +165,17 @@ def main():
                 self.buf["palm_height"].append(info.get("palm_height", np.nan))
                 self.buf["upright"].append(info.get("upright", np.nan))
                 self.buf.setdefault("base_limit", []).append(float(info.get("base_limit", False)))
+                if info.get("gait_steps"):  # share of steps that repeat the previous finger (R2)
+                    self.buf.setdefault("gait_repeat_per_step", []).append(float(info.get("gait_repeat", False)))
+                self.buf.setdefault("gait_steps_per_s", []).append(float(info.get("gait_steps", 0)) * 50.0)
                 touch = info.get("touch")
                 if touch is not None:
                     self.buf["touch_any"].append(float(np.any(np.asarray(touch) > 0)))
                 if done:  # infos of a done step still describe the terminal state (before auto-reset)
                     self.logger.record_mean("walk/episode_distance", x - self.start_x[i])
                     self.logger.record_mean("walk/fell", float(not info.get("TimeLimit.truncated", False)))
-                    self.logger.record_mean("guard/end_base_limit", float(info.get("guard_end") == "base_limit"))
-                    self.logger.record_mean("guard/end_palm_drag", float(info.get("guard_end") == "palm_drag"))
+                    for why in ("base_limit", "palm_drag", "flight", "non_tip", "alternation"):
+                        self.logger.record_mean(f"guard/end_{why}", float(info.get("guard_end") == why))
                     self.start_x[i] = None
             return True
 
@@ -174,7 +188,8 @@ def main():
 
     import preflight
 
-    checks = preflight.run_checks(args.env, args.limit_guard, args.config)
+    checks = preflight.run_checks(args.env, args.limit_guard, args.config, walk_guards={
+        "flight": args.flight_guard, "alternation": args.alternation_guard, "nontip": args.nontip_guard})
     if not preflight.report(checks) and not args.skip_preflight:
         raise SystemExit(1)
 
@@ -186,7 +201,10 @@ def main():
     torch.set_num_threads(args.torch_threads)  # many env processes + one small MLP: avoid oversubscription
     vec_cls = DummyVecEnv if (args.dummy_vec or args.n_envs == 1) else SubprocVecEnv
     # Guard inside Monitor (see GuardedEnv), so episodes the guard ends are recorded and evaluated.
-    guarded = GuardedEnv(args.env, args.limit_guard, args.limit_penalty, not args.no_palm_drag_guard)
+    guard_kwargs = dict(mode=args.limit_guard, penalty=args.limit_penalty, palm_drag=not args.no_palm_drag_guard,
+                        flight=args.flight_guard, nontip=args.nontip_guard, alternation=args.alternation_guard,
+                        alternation_penalty=args.alternation_penalty)
+    guarded = GuardedEnv(args.env, **guard_kwargs)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
     venv = make_vec_env(guarded, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,
                         env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs})
@@ -231,8 +249,8 @@ def main():
         "total_steps": args.total_steps,
         "n_envs": args.n_envs,
         "norm_reward": not args.no_norm_reward,
-        "guard": {"limit_guard": args.limit_guard, "limit_penalty": args.limit_penalty,
-                  "palm_drag": not args.no_palm_drag_guard},
+        "guard": guard_kwargs,
+        "walking_rules": {"flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING, "contact_N": CONTACT_N},
         "max_episode_steps": args.max_episode_steps,
         "config_file": args.config,
         "config_file_contents": args._file_cfg,
