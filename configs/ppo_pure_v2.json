@@ -1,6 +1,6 @@
 {
   "env": "WalkingHand-v2",
-  "_status": "DRAFT 2026-12-06: settle after the v1 sanity run, then freeze (any later change = new file name)",
+  "_status": "DRAFT 2026-12-07: stand -> walk curriculum on v1; freeze after the v1 walking run (any later change = new file name)",
   "_comment": "Read by scripts/train_ppo.py --config. Keys are train_ppo.py option names. Tactile RL must reuse this file unchanged except --env.",
   "total_steps": 5000000,
   "n_envs": 8,
@@ -18,7 +18,8 @@
   "flight_guard": "terminate",
   "nontip_guard": "terminate",
   "alternation_guard": "penalty",
-  "alternation_penalty": 1.0,
+  "alternation_penalty": 2.0,
+  "forward_speed_cap": 0.05,
   "residual_scale": 0.3,
   "lr": 0.0003,
   "n_steps": 1024,
@@ -36,6 +37,9 @@
   "eval_every": 100000,
   "eval_episodes": 5,
   "checkpoint_every": 500000,
-  "env_kwarg": [],
-  "_why_residual": "policy outputs a correction around the stand pose (ResidualAction); zero output holds the pose"
+  "env_kwarg": [
+    "alive_bonus=1.0"
+  ],
+  "_why_residual": "policy outputs a correction around the stand pose (ResidualAction); zero output holds the pose",
+  "_why_reward": "alive_bonus 1.0 and forward_speed_cap 0.05 m/s: at the cap forward reward = 20 x 0.05 = 1.0 per step, no more than staying alive, so lunging/sprinting never beats walking (2026-12-07 lunge run)"
 }

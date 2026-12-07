@@ -31,8 +31,8 @@ import time
 from pathlib import Path
 
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
-from rl_common import (CONTACT_N, FLIGHT_TOL, MIN_SWING, REPO_ROOT, GuardedEnv, parse_kv, provenance, save_json,
-                       to_tuple_ranges)
+from rl_common import (CONTACT_N, FLIGHT_TOL, MIN_SWING, REPO_ROOT, GuardedEnv, find_model, load_json, parse_kv,
+                       provenance, save_json, to_tuple_ranges)
 
 # Module level on purpose: Windows worker processes re-import this file (not main()),
 # and they need the env ids registered before gym.make runs inside them.
@@ -52,6 +52,9 @@ def build_parser():
                     help="frozen settings file (configs/*.json): its keys set the defaults of these options;"
                          " options given on the command line still win and are recorded")
     ap.add_argument("--skip-preflight", action="store_true", help="train even if preflight.py reports FAIL")
+    ap.add_argument("--init-from", default=None,
+                    help="earlier run folder to start from (curriculum, e.g. stand -> walk): loads its best model's"
+                         " weights and observation-normalization statistics; reward statistics start fresh")
 
     g = ap.add_argument_group("environment (identical for pure and tactile RL)")
     g.add_argument("--friction-range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
@@ -76,6 +79,9 @@ def build_parser():
                    help="walking rule R2: the same finger may not step twice in a row; penalty while learning,"
                         " terminate once the policy alternates")
     g.add_argument("--alternation-penalty", type=float, default=1.0, help="reward subtracted per R2 violation")
+    g.add_argument("--forward-speed-cap", type=float, default=0.0,
+                   help="m/s; forward reward stops growing above this speed (0 = off), so sprinting/lunging"
+                        " never pays more than walking at the cap")
     g.add_argument("--residual-scale", type=float, default=0.0,
                    help="> 0: policy acts as a correction around the stand pose, env action ="
                         " clip(stand + scale * policy, -1, 1) (ResidualAction); 0: absolute joint targets")
@@ -165,6 +171,7 @@ def main():
                 if self.start_x[i] is None:  # first step of an episode (off by one step, fine for logging)
                     self.start_x[i] = x
                 self.buf["x_velocity"].append(info.get("x_velocity", np.nan))
+                self.buf.setdefault("forward_capped", []).append(float(info.get("forward_capped", False)))
                 self.buf["palm_height"].append(info.get("palm_height", np.nan))
                 self.buf["upright"].append(info.get("upright", np.nan))
                 self.buf.setdefault("base_limit", []).append(float(info.get("base_limit", False)))
@@ -206,7 +213,7 @@ def main():
     # Guard inside Monitor (see GuardedEnv), so episodes the guard ends are recorded and evaluated.
     guard_kwargs = dict(mode=args.limit_guard, penalty=args.limit_penalty, palm_drag=not args.no_palm_drag_guard,
                         flight=args.flight_guard, nontip=args.nontip_guard, alternation=args.alternation_guard,
-                        alternation_penalty=args.alternation_penalty)
+                        alternation_penalty=args.alternation_penalty, forward_speed_cap=args.forward_speed_cap)
     guarded = GuardedEnv(args.env, residual_scale=args.residual_scale, **guard_kwargs)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
     venv = make_vec_env(guarded, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,
@@ -254,6 +261,8 @@ def main():
         "norm_reward": not args.no_norm_reward,
         "guard": guard_kwargs,
         "residual_scale": args.residual_scale,
+        "forward_speed_cap": args.forward_speed_cap,
+        "init_from": args.init_from,
         "walking_rules": {"flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING, "contact_N": CONTACT_N},
         "max_episode_steps": args.max_episode_steps,
         "config_file": args.config,
@@ -272,6 +281,23 @@ def main():
 
     model = PPO("MlpPolicy", venv, seed=args.seed, device=args.device, verbose=1,
                 tensorboard_log=str(run_dir / "tb"), **ppo_kwargs)
+    if args.init_from:
+        import pickle
+
+        src = Path(args.init_from)
+        src_cfg = load_json(src / "config.json")
+        if src_cfg["env_id"] != args.env:
+            raise SystemExit(f"--init-from {src} was trained on {src_cfg['env_id']}, not {args.env}")
+        if float(src_cfg.get("residual_scale", 0.0) or 0.0) != float(args.residual_scale):
+            raise SystemExit(f"--init-from {src} used residual_scale {src_cfg.get('residual_scale')}, this run"
+                             f" {args.residual_scale}; the action meaning would change")
+        src_model, src_vn = find_model(src, "best")
+        model.set_parameters(str(src_model), exact_match=True, device=args.device)
+        if src_vn is not None:
+            with open(src_vn, "rb") as f:
+                old = pickle.load(f)
+            venv.obs_rms = old.obs_rms  # same observations; reward scale differs, so ret_rms starts fresh
+        print(f"Initialized from {src_model}" + (f" (+ obs stats {src_vn.name})" if src_vn else ""))
     print(f"Run folder: {run_dir}")
     print(f"env={args.env} kwargs={env_kwargs} n_envs={args.n_envs} total_steps={args.total_steps}")
     t0 = time.time()

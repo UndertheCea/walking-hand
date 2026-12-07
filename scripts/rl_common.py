@@ -253,13 +253,14 @@ def _guard_class():
         flight / nontip ("terminate" | "off"): R1 / R3 of GaitTracker end the episode.
         alternation ("penalty" | "terminate" | "off"): R2; "penalty" subtracts alternation_penalty per
             same-finger repeat (default while learning; switch to "terminate" once the policy alternates).
+        forward_speed_cap (m/s, 0 = off): forward reward is capped at this speed.
         Adds info["base_limit"] (bool), info["base_limit_torque"] (N*m), gait fields and
         info["guard_end"] (None, "base_limit", "palm_drag", "flight", "non_tip" or "alternation").
         Evaluation does NOT use this wrapper; it measures the same rules as metrics instead.
         """
 
         def __init__(self, env, mode="terminate", penalty=1.0, palm_drag=True, flight="terminate",
-                     nontip="terminate", alternation="penalty", alternation_penalty=1.0):
+                     nontip="terminate", alternation="penalty", alternation_penalty=1.0, forward_speed_cap=0.0):
             super().__init__(env)
             for name, val, ok in (("mode", mode, ("terminate", "penalty", "off")),
                                   ("flight", flight, ("terminate", "off")), ("nontip", nontip, ("terminate", "off")),
@@ -269,6 +270,7 @@ def _guard_class():
             self.mode, self.penalty, self.palm_drag = mode, float(penalty), bool(palm_drag)
             self.flight, self.nontip = flight, nontip
             self.alternation, self.alternation_penalty = alternation, float(alternation_penalty)
+            self.forward_speed_cap = float(forward_speed_cap)
             self.joint_ids = base_joint_ids(env.unwrapped)
             self.gait = GaitTracker(env.unwrapped)
 
@@ -279,6 +281,12 @@ def _guard_class():
 
         def step(self, action):
             obs, reward, terminated, truncated, info = self.env.step(action)
+            # Speed cap: forward reward stops growing above forward_speed_cap (m/s), so a sprint or a
+            # lunge never pays more than walking at the cap. Removes the excess the env added.
+            vx = float(info.get("x_velocity", 0.0))
+            info["forward_capped"] = bool(self.forward_speed_cap > 0 and vx > self.forward_speed_cap)
+            if info["forward_capped"]:
+                reward -= float(self.env.unwrapped.forward_reward_weight) * (vx - self.forward_speed_cap)
             lim = base_limit_state(self.env.unwrapped, self.joint_ids)
             on_limit = bool(lim)
             info["base_limit"] = on_limit
