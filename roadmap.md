@@ -82,7 +82,13 @@ Position of the pure RL owner (Austin, 2026-12-06): the joint limit must not act
 
 - No base rotation joint (`root_pitch`, `root_roll`, `root_yaw`) may press on its range limit during stand or walk. Measured by `eval_policy.py` as `base_limit_frac` / `base_limit_torque_mean_Nm` (metrics v6). Target for the retuned baselines: `base_limit_frac` ≈ 0 on nominal.
 - The palm may not drag on the floor (same failure definition as `run_3d.py`).
-- Until the env is fixed, pure RL enforces this on the training side with `BaseLimitGuard` (`scripts/rl_common.py`, `--limit-guard terminate`, the default): the episode ends the first step a base rotation joint presses on its limit or the palm drags. This is a training wrapper, not an env change; tactile RL must use the same setting.
+- **The hand must walk** (agreed 2026-12-06; one definition in `rl_common.GaitTracker`, shared by the training guard and `eval_policy.py`; contact = floor normal force > 1 mN on a body):
+  - **R1 no flight:** at least one walking fingertip on the floor at all times. A gap of more than 1 control step (0.02 s) with none is a flight (hopping/running). One step is tolerated as contact chatter.
+  - **R2 alternation:** a step = a walking fingertip touching down after at least 3 control steps (0.06 s) off the floor; the same finger may not take two steps in a row (2F: I M I M …; 3F: every step by a different finger than the last).
+  - **R3 fingertips only:** no other part of the hand (middle phalanges, thumb, palm, a curled non-walking finger) carries floor load.
+  - Measured by `eval_policy.py` (metrics v7): `flight_violations`, `alternation_repeat_frac`, `nontip_load_frac`, `walk_rules_ok`. Target for the retuned baselines: `walk_rules_ok` true on nominal.
+  - Current baselines do not meet R1–R2 (2026-12-06, one 60 s episode, seed 1000): Walk2D has 184 flights of 1–4 steps and 84% same-finger steps (index stays planted and is dragged, middle taps: 168 steps, index 14, middle 154); Walk3D 39% same-finger steps (index planted 95% of the time, ring does most steps).
+- Until the env is fixed, pure RL enforces this on the training side with `BaseLimitGuard` (`scripts/rl_common.py`): the episode ends the first step a base rotation joint presses on its limit, the palm drags, R1 (flight) or R3 (non-fingertip contact) is broken; R2 (same finger twice) costs `--alternation-penalty` (1.0) per violation while learning and is switched to `terminate` once the policy alternates. This is a training wrapper, not an env change; tactile RL must use the same setting.
 
 **Interim training (decided 2026-12-06):** pure RL starts training on main @ `a43b3f0` with `BaseLimitGuard` before the env fix. These runs are provisional. Once the env fix merges, the branch rebases and every reported number is re-run on the fixed env version.
 
@@ -142,6 +148,7 @@ Tooling:
 - [ ] `scripts/preflight.py`, called by `train_ppo.py`: refuse or warn unless on a `train/` branch rebased onto latest `origin/main`, no env files changed on the branch, clean working tree, and a current env id (not the `v0` alias). _Written 2026-12-06: FAIL = not on `train/`, env files changed, `v0` id; WARN = behind `origin/main`, dirty tree, guard off, no `--config`. Results saved in `config.json["preflight"]`; `--skip-preflight` is recorded. Pending a run._
 - [ ] Frozen training config `configs/ppo_pure_<env>.json` (PPO settings, reward weights, randomization, budget), reused unchanged by tactile RL. _Drafts `configs/ppo_pure_v1.json` / `ppo_pure_v2.json` added 2026-12-06 (`train_ppo.py --config`; command-line overrides are recorded in `config.json`). Freeze after the v1 sanity run._
 - [ ] Anti-exploit guard `BaseLimitGuard` (training only): episode ends when a base rotation joint presses on its limit or the palm drags. _Written 2026-12-06, default on. First v1 run hung at the first evaluation (~98k steps): the guard was added via `make_vec_env(wrapper_class=...)`, which puts it outside SB3's Monitor, so guard-ended episodes were never recorded (EvalCallback waited forever; `rollout/ep_len_mean` ignored them). Fixed the same day with `GuardedEnv` (guard inside Monitor); confirmed on a toy env. Pending a run._
+- [ ] First v1 sanity run (2026-12-06, 500k steps, limit + palm-drag guard only): the policy **hopped on the middle fingertip** at 0.49 m/s (40× Walk2D): 62% of steps with no fingertip contact, 843 flights (mostly 2–5 steps, longest 0.14 s), 208 of 211 steps by the middle finger, 9.4% of floor load on the middle phalanx and thumb, mean floor force 13% above body weight (landing impacts). It never leaned on the limit. Led to walking rules R1–R3 in the guard; rerun pending.
 - Known exploits to watch in every sanity run: leaning on a base joint limit (guard + `base_limit_frac`), palm drag (guard), lunging (episode length falls while reward rises), dragging/skating fingertips (`slip_per_m_walked`, videos), vibration (action-rate penalty in the env).
 
 2F / v1:
@@ -161,12 +168,13 @@ Tooling:
 - [ ] Controllers: classical stand/walk (2D and/or 3D as agreed) + pure RL + tactile RL.
 - [ ] 50–100 episodes per controller per condition; fixed eval seeds.
 - [ ] Metrics: distance, speed, fall rate, tip slip, disturbance recovery.
-  - Definitions in `eval_policy.py` (`METRICS_VERSION = 6`, recorded in every `eval_config.json`; results of different versions never merge; history in **Eval metrics changelog** below):
+  - Definitions in `eval_policy.py` (`METRICS_VERSION = 7`, recorded in every `eval_config.json`; results of different versions never merge; history in **Eval metrics changelog** below):
     - fall: env termination; `end_reason` = `upright` (palm tilted past `min_upright`) or `palm_height` (palm below `min_palm_height`).
     - distance: base x travel over the episode; speed = distance / duration.
     - tip slip: per fingertip, horizontal speed of the point on the distal body at its floor contact, integrated over control steps while that contact's normal force > 1 mN. Rolling gives zero. `slip_per_m_walked` = total slip / distance.
     - contact_frac: share of steps with touch-sensor force > 1 mN.
     - base limit: share of steps a base rotation joint presses on its range limit, and mean limit torque. Should be ≈ 0 for a hand that balances on its fingertips.
+    - walking rules R1–R3 (rule list in "Open decision: base pitch limit"): `flight_violations`, `no_tip_contact_frac`, `max_flight_s`, `steps_per_s`, `alternation_repeat_frac`, `nontip_load_frac`, `walk_rules_ok`.
     - push recovery: pushes every 3–5 s (±x on planar bases). Per push: survived = no termination within 2 s after it (main metric). Severity: excess palm-height / upright drop = mean drop after survived pushes minus the same drop on no-push windows of the nominal condition. Relative measure for comparing controllers, not absolute deflection. No recovery time (see changelog v4).
 - [ ] One script → CSV, plots, a few videos. _`scripts/eval_policy.py` (written Nov, adapted 2026-12-03 to 3 tips, the new baselines `stand2d`/`walk2d`/`stand3d`/`walk3d`, `--max-episode-steps` default 3000 and `--push-axis`)._
   - Baseline hookup checked 2026-12-04/05: `walk2d` on v1 3/3 survive, ~1.2 cm/s (`run_2d.py`: 5/5, 1.08 cm/s); `walk3d` on v2 3/3 terminated (`run_3d.py`: survive 1/5). Same picture from both scripts.
@@ -232,6 +240,7 @@ See `CLAUDE.md`. Never push to `main`; env changes go through `[ENV]` PRs and th
 | v4 | 2026-12-06 | `train/austin-ppo` | Recovery time removed; added excess palm-height / upright drop over nominal no-push windows. Push survival unchanged. | v3 recovery time read 0 s at every force for Walk2D: pushes ≤ 0.8 N stay inside the gait's own oscillation (~9–10 mm drop with or without a push). |
 | v5 | 2026-12-06 | `train/austin-ppo` | Excess drop averaged over survived pushes only. | In v4 the two Walk2D falls at 1.0 and 1.2 N (~7 cm drops) made up the whole +4.6 mm excess; the 29 survived pushes had +0.6–0.7 mm. Falls are already counted by push survival. |
 | v6 | 2026-12-06 | `train/austin-ppo` | Added base-limit support: `base_limit_frac`, `base_limit_torque_mean_Nm`, per-joint fractions. | Walk2D, Walk3D and the hold pose rest on the `root_pitch` limit (+1.2 rad) 76–99% of the time with 57–107 mN·m. |
+| v7 | 2026-12-06 | `train/austin-ppo` | Added walking rules R1 (flight), R2 (alternation), R3 (fingertips only) and `walk_rules_ok`, via the shared `rl_common.GaitTracker`. | First PPO run hopped on one finger at 0.49 m/s; Walk2D/Walk3D drag a planted index finger instead of alternating (84% / 39% same-finger steps). |
 
 ## Env changelog
 
