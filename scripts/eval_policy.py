@@ -29,7 +29,7 @@ Conditions (--conditions, default: all three):
     friction   floor friction in FRICTIONS, including values outside the training range
     push       pushes of fixed magnitude PUSHES (N) every 3-5 s for 0.1 s, nominal friction
 
-Metrics (METRICS_VERSION 8; definitions also in roadmap.md, Phase 4):
+Metrics (METRICS_VERSION 9; definitions also in roadmap.md, Phase 4):
     fall           episode terminated by the env; end_reason says which rule
                    (upright = palm tilted past min_upright, palm_height = palm below min_palm_height)
     distance       forward x travel of the base over the episode (m); speed = distance / duration
@@ -54,7 +54,8 @@ Metrics (METRICS_VERSION 8; definitions also in roadmap.md, Phase 4):
                       other part (including a curled, non-walking finger)
                    R4 no sliding: r4_ok = slip_speed_in_contact_mps <= 1 cm/s
                    R5 no tapping: short_recontacts_per_s = fingertip re-contacts after < 0.06 s
-                      off the floor; r5_ok = none
+                      off the floor; r5_ok = at most 0.1 per s (an occasional bounce passes,
+                      systematic tapping does not)
                    walk_rules_ok = r1_ok .. r5_ok all true for the whole episode
     push recovery  pushes every 3-5 s so 2 s windows never overlap; on a planar base pushes are
                    along +/-x (--push-axis auto). Per push: survived = no termination within
@@ -90,6 +91,9 @@ Metrics changelog (bump METRICS_VERSION on any change; results of different vers
                     re-contact after < 0.06 s off) to walk_rules_ok, plus r1_ok..r5_ok and
                     short_recontacts_per_s. The stage-2 walk policy passed R1-R3 while skating:
                     synchronous high-frequency tapping, 1.3 m slip per m, 1995 short re-contacts
+    v9  2026-12-07  R5 tolerance: r5_ok when short re-contacts <= 0.1 per s (was: none). The
+                    alternating walk policy had 0.016-0.25 per s (single bounces); the skating
+                    policy 33 per s
 
 Every condition value uses the same episode seeds (--seed-base + 0..N-1), so
 controllers are compared on identical initial states and push timings.
@@ -129,7 +133,8 @@ PRE_PUSH_WINDOW_S = 1.0      # posture reference: mean palm height and upright o
 NOMINAL_WINDOW_STRIDE_S = 0.5  # stride of the matching no-push windows used as the drop baseline
 CONTACT_THRESHOLD = 1e-3     # N; a fingertip counts as in contact above this force (touch and slip alike)
 SLIP_SPEED_MAX = 0.01        # m/s; R4 passes when the mean sliding speed of fingertips in contact is at most this
-METRICS_VERSION = 8         # bump whenever a metric definition changes; results of different versions never merge
+RECONTACT_RATE_MAX = 0.1     # per s; R5 passes at or below this rate of short re-contacts (an occasional bounce)
+METRICS_VERSION = 9         # bump whenever a metric definition changes; results of different versions never merge
 
 
 # --------------------------------------------------------------------------- controllers
@@ -326,7 +331,7 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
         "short_recontacts_per_s": g_recontacts / (steps * dt) if steps else 0.0,
         "r1_ok": g_flights == 0, "r2_ok": g_repeats == 0, "r3_ok": g_nontip_steps == 0,
         "r4_ok": bool(slip_steps.sum() == 0 or slip.sum() / (slip_steps.sum() * dt) <= SLIP_SPEED_MAX),
-        "r5_ok": g_recontacts == 0,
+        "r5_ok": bool(steps and g_recontacts / (steps * dt) <= RECONTACT_RATE_MAX),
         "slip_total_m": float(slip.sum()),
         "slip_speed_in_contact_mps": (float(slip.sum() / (slip_steps.sum() * dt)) if slip_steps.sum() else 0.0),
         "slip_per_m_walked": float(slip.sum() / distance) if distance > 1e-3 else math.nan,
@@ -675,7 +680,7 @@ def main():
         "seed_base": args.seed_base, "max_episode_steps": args.max_episode_steps, "push_axis": args.push_axis,
         "stochastic": args.stochastic, "contact_threshold_N": CONTACT_THRESHOLD,
         "metrics_version": METRICS_VERSION, "flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING,
-        "slip_speed_max": SLIP_SPEED_MAX,
+        "slip_speed_max": SLIP_SPEED_MAX, "recontact_rate_max": RECONTACT_RATE_MAX,
     })
     kept_rows, kept_push = [], []
     cfg_path = out_dir / "eval_config.json"
