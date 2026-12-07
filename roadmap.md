@@ -46,6 +46,48 @@ Branch guidance:
 - Locked planar work → `WalkingHand-v3` (or `v1`) / `run_2d.py`.
 - Unlocked spatial work → `WalkingHand-v4` (or `v2`) / `run_3d.py` (do not re-run planar baselines here).
 
+## Open decision: base pitch limit acts as a support (and the upright threshold)
+
+On both `WalkingHand-v1` (planar) and `WalkingHand-v2` (spatial), the hand does not stand on its fingertips alone: it tips forward from the keyframe pitch (0.84 rad) onto the `root_pitch` joint limit (range ±1.2 rad, added with the planar base in `0e54521`, 2026-11-17, and copied to the spatial base in `7f6bbb2`) and leans on it. The limit supplies the balancing torque that the fingertips do not.
+
+Evidence (main @ `a43b3f0`, one 60 s episode each, seed 1000; local diagnostic logging floor contacts per geom and joint-limit constraint forces):
+
+| Env / controller | `root_pitch` mean | Steps on the limit | Mean limit torque | Floor load on fingertips |
+| --- | --- | --- | --- | --- |
+| v1 / hold | +1.195 rad | 97.0% | 57 mN·m | 100% (index 99.3%) |
+| v1 / Walk2D | +1.194 rad | 76.1% | 62 mN·m | 100% (index 91.2%) |
+| v2 / hold | +1.201 rad | 99.4% | 107 mN·m | 100% (3 tips) |
+| v2 / Walk3D | +1.196 rad | 94.5% | 105 mN·m | 100% (index 78.0%) |
+
+- No other part of the hand touches the floor (non-fingertip load 0%; total floor force equals the hand's weight). The extra support is the joint limit, not a hidden contact. This is why v1 can stand with one fingertip carrying 99% of the weight.
+- 57–107 mN·m is the hand's weight on a 2–3 cm lever: the limit carries the balance, it is not a small correction.
+- **It also causes the v2 upright terminations.** With pitch pinned near 1.2 rad, upright = cos(pitch)·cos(roll) ≈ 0.362·cos(roll), so the default `min_upright=0.3` is crossed at roll ≈ 0.57 rad. Walk3D reached roll −0.587 rad and pitch 1.22 rad before ending. `run_3d.py --mode walk --seeds 5`: survive 1/5, min palm height 9.8 cm, max |roll| 0.55 rad. `eval_policy.py` (seeds 1000–1002): all three ended by `upright` (min 0.2995–0.2998) with the palm at 9.8 cm or higher; the video shows the hand still up.
+- Planar v1 has no roll, so its upright stays at the limit value (~0.37) and Walk2D survives 5/5. Its falls under 1.0–1.2 N pushes are real (`end_reason` = `palm_height`, palm at 2.8 cm).
+
+Why it matters: every controller uses the same model, so comparisons stay fair. But policies, the baseline and any PPO policy alike, learn to walk while leaning on a limit, not to balance on fingertips. That weakens the "walking on fingertips" premise and the tactile question. Changing it later invalidates trained policies and needs a baseline retune.
+
+Options:
+
+1. Keep it and document it as part of the task ("wrist pitch stop"). Optionally lower `min_upright` on v2 so roll does not end episodes near the stop.
+2. Widen or remove the `root_pitch` range so the hand must balance itself; retune the stand keyframe and baselines.
+3. Keep the range but terminate on `max_abs_roll` / `max_abs_pitch_err` instead of `upright` (both exist, off by default).
+
+Options 2 and 3, and any `min_upright` change, are env changes (`[ENV]` PR, new env version).
+
+Until this is decided, pure RL does tooling and short sanity runs only; no full training runs.
+
+Position of the pure RL owner (Austin, 2026-12-06): the joint limit must not act as a support, so option 2. The env owner is asked to remove the support and retune the stand keyframe and baselines, and baseline comparisons use the retuned baselines.
+
+**Rule the fix must meet (same rule pure RL already trains under):**
+
+- No base rotation joint (`root_pitch`, `root_roll`, `root_yaw`) may press on its range limit during stand or walk. Measured by `eval_policy.py` as `base_limit_frac` / `base_limit_torque_mean_Nm` (metrics v6). Target for the retuned baselines: `base_limit_frac` ≈ 0 on nominal.
+- The palm may not drag on the floor (same failure definition as `run_3d.py`).
+- Until the env is fixed, pure RL enforces this on the training side with `BaseLimitGuard` (`scripts/rl_common.py`, `--limit-guard terminate`, the default): the episode ends the first step a base rotation joint presses on its limit or the palm drags. This is a training wrapper, not an env change; tactile RL must use the same setting.
+
+**Interim training (decided 2026-12-06):** pure RL starts training on main @ `a43b3f0` with `BaseLimitGuard` before the env fix. These runs are provisional. Once the env fix merges, the branch rebases and every reported number is re-run on the fixed env version.
+
+Decision: _pending (env owner)_
+
 ## Phases
 
 ### Phase 1: Model and environment (~1 week)
@@ -87,7 +129,31 @@ Branch guidance:
 - [ ] Reward: start from env defaults; iterate if policies hop/drag/vibrate.
 - [ ] Training randomization: friction + pushes, **identical** for pure and tactile.
 - [ ] Same step budget and ≥3 seeds per policy.
-- [ ] Log env id + `git rev-parse --short HEAD` with every run.
+- [x] Log env id + `git rev-parse --short HEAD` with every run. _`scripts/train_ppo.py` writes env id, env kwargs, seed, git commit (+ dirty flag) and library versions to `runs/<name>/config.json`._
+
+#### Pure RL plan (Austin, `train/austin-ppo`)
+
+Pure RL on both 2F (`WalkingHand-v1`) and 3F (`WalkingHand-v2`), each compared with the classical baseline on the same env. Tactile RL is not in this branch; it should reuse the frozen config below so the comparison stays fair.
+
+Tooling:
+
+- [ ] `scripts/train_ppo.py`: SB3 PPO, parallel envs, VecNormalize, best-model eval, checkpoints, TensorBoard. Smoke-tested on old v0 (2026-11-19); rerun on v1 after the 9-D action change.
+- [ ] `scripts/run_matrix.py`: same settings for every policy and seed, `comparison.csv/png`. _`--policies pure|tactile|both` added 2026-12-06; pending a run._
+- [ ] `scripts/preflight.py`, called by `train_ppo.py`: refuse or warn unless on a `train/` branch rebased onto latest `origin/main`, no env files changed on the branch, clean working tree, and a current env id (not the `v0` alias). _Written 2026-12-06: FAIL = not on `train/`, env files changed, `v0` id; WARN = behind `origin/main`, dirty tree, guard off, no `--config`. Results saved in `config.json["preflight"]`; `--skip-preflight` is recorded. Pending a run._
+- [ ] Frozen training config `configs/ppo_pure_<env>.json` (PPO settings, reward weights, randomization, budget), reused unchanged by tactile RL. _Drafts `configs/ppo_pure_v1.json` / `ppo_pure_v2.json` added 2026-12-06 (`train_ppo.py --config`; command-line overrides are recorded in `config.json`). Freeze after the v1 sanity run._
+- [ ] Anti-exploit guard `BaseLimitGuard` (training only): episode ends when a base rotation joint presses on its limit or the palm drags. _Written 2026-12-06, default on; pending a run._
+- Known exploits to watch in every sanity run: leaning on a base joint limit (guard + `base_limit_frac`), palm drag (guard), lunging (episode length falls while reward rises), dragging/skating fingertips (`slip_per_m_walked`, videos), vibration (action-rate penalty in the env).
+
+2F / v1:
+
+- [ ] Sanity run (200k–1M steps): check for lunging (shorter episodes, higher reward) and dragging/skating (videos); tune reward via `--env-kwarg` only.
+- [ ] Freeze config; train ≥3 seeds with friction + push randomization and the same budget (after "Open decision: base pitch limit acts as a support").
+- [ ] Evaluate against Walk2D / Stand2D with `eval_policy.py`.
+
+3F / v2 (after "Open decision: base pitch limit acts as a support"):
+
+- [ ] Same steps as 2F; exploratory runs only until the decision, since a threshold change invalidates trained policies.
+- [ ] Evaluate against Walk3D / Stand3D.
 
 ### Phase 4: Evaluation (~0.5 week)
 
@@ -95,7 +161,22 @@ Branch guidance:
 - [ ] Controllers: classical stand/walk (2D and/or 3D as agreed) + pure RL + tactile RL.
 - [ ] 50–100 episodes per controller per condition; fixed eval seeds.
 - [ ] Metrics: distance, speed, fall rate, tip slip, disturbance recovery.
-- [ ] One script → CSV, plots, a few videos.
+  - Definitions in `eval_policy.py` (`METRICS_VERSION = 6`, recorded in every `eval_config.json`; results of different versions never merge; history in **Eval metrics changelog** below):
+    - fall: env termination; `end_reason` = `upright` (palm tilted past `min_upright`) or `palm_height` (palm below `min_palm_height`).
+    - distance: base x travel over the episode; speed = distance / duration.
+    - tip slip: per fingertip, horizontal speed of the point on the distal body at its floor contact, integrated over control steps while that contact's normal force > 1 mN. Rolling gives zero. `slip_per_m_walked` = total slip / distance.
+    - contact_frac: share of steps with touch-sensor force > 1 mN.
+    - base limit: share of steps a base rotation joint presses on its range limit, and mean limit torque. Should be ≈ 0 for a hand that balances on its fingertips.
+    - push recovery: pushes every 3–5 s (±x on planar bases). Per push: survived = no termination within 2 s after it (main metric). Severity: excess palm-height / upright drop = mean drop after survived pushes minus the same drop on no-push windows of the nominal condition. Relative measure for comparing controllers, not absolute deflection. No recovery time (see changelog v4).
+- [ ] One script → CSV, plots, a few videos. _`scripts/eval_policy.py` (written Nov, adapted 2026-12-03 to 3 tips, the new baselines `stand2d`/`walk2d`/`stand3d`/`walk3d`, `--max-episode-steps` default 3000 and `--push-axis`)._
+  - Baseline hookup checked 2026-12-04/05: `walk2d` on v1 3/3 survive, ~1.2 cm/s (`run_2d.py`: 5/5, 1.08 cm/s); `walk3d` on v2 3/3 terminated (`run_3d.py`: survive 1/5). Same picture from both scripts.
+  - Known issues to fix before reporting numbers:
+    - [x] Results overwrite: runs with different `--conditions` for the same controller and env write to the same folder and replace each other's CSVs. _Fixed 2026-12-05: results in a folder are merged (new condition values replace old ones) only when settings match; `--fresh` starts over._
+    - [x] Add an `end_reason` column (upright, palm height, time limit) so threshold terminations and real falls can be told apart. _Done 2026-12-05, plus `min_palm_height_m`, `palm_drag_frac` and `end_<reason>_rate` in the summary. Confirms: Walk3D ends by `upright` at min palm height 9.8 cm; Walk2D push falls end by `palm_height` (2.8 cm)._
+    - [x] Tip slip uses fingertip-site displacement while in contact, which also counts rolling (the site sits inside the distal link). Walk2D shows 0.5–3.4 m slip per m walked. Switch to contact-point tangential velocity. _Fixed 2026-12-05 (metrics v2). Hold on v1: 3.5 mm in 60 s (sanity check). Walk2D on v1: 0.9–1.4 m slip in 60 s, index 0.7–1.0 m, sliding at 1.3–2.1 cm/s while in contact, faster than it walks (~1.2 cm/s): the stance index finger is dragged, not planted. Walk3D on v2: 0.6–0.7 m per m walked._
+    - [ ] Touch sensor may miss distal contacts: on Walk2D the middle distal link carries > 1 mN floor contact far more often than its touch sensor reports (`contact_frac_middle` 0.13–0.22, yet 0.16–0.42 m of force-filtered slip). The 1 cm touch site may not cover where the link meets the floor. Check with a per-geom floor-contact diagnostic; matters for tactile RL.
+    - [x] Hold on v1 stands mostly on the index tip (middle tip in contact 2.5–10% of steps) and drifts 5.6 cm in 60 s, so other parts likely touch the floor. Diagnostic: share of time each geom touches the floor. _Checked 2026-12-06: no other part touches the floor; the missing support is the `root_pitch` joint limit (see "Open decision: base pitch limit acts as a support")._
+    - [x] Push recovery time is unreliable for slow, oscillating gaits: the 1 s pre-push reference speed is often ~0 and pushes every 1–3 s overlap the 2 s window. Use the nominal mean speed as reference and handle overlap. Survival after a push is fine. _Resolved 2026-12-06 (metrics v3 → v4): pushes spaced 3–5 s, ±x on planar bases; a posture-based recovery time (v3) still read 0 s at every force for Walk2D, so recovery time was dropped in v4 and replaced by excess drop over nominal windows. Walk2D on v1 (v3 run, ±x pushes): 0.2–0.8 N 45/45 pushes survived each, 1.0 and 1.2 N 29/31; falls 67% at 1.0 N (was 33% with random-direction pushes, whose y part does nothing on v1). v4 run: excess palm-height drop of survived pushes is within ±1 mm at every force (0.2–1.2 N), so for Walk2D a push either has no visible posture effect or knocks it over._
 
 ### Phase 5: Report and presentation (~0.5 week)
 
@@ -120,6 +201,7 @@ Branch guidance:
 - **Small tactile gap.** Pure RL may infer contact from tracking error; stress low friction + pushes.
 - **Reward exploits.** Hop / drag / vibrate — budget reward iteration time.
 - **Contact tuning.** Fix tip geometry / solver early; keep identical across controllers.
+- **`check_env.py` hold test is wrong since the 9-D action change.** It runs on `WalkingHandTactile-v1` and uses `obs[-N_ACT:]` as the previous action, but tactile obs end with 3 touch values. The hold policy therefore sends shifted targets plus touch readings, so its "hold stand pose" line (≈1.7 m in 20 s, no falls) measures an arbitrary open-loop gait, not standing. Fix: `hold = lambda obs: env.unwrapped.prev_action.copy()`, or run it on `WalkingHand-v1`. `check_env.py` is env tooling, so the fix goes through `[ENV]`. A nonsense policy walking 8.5 cm/s without falling also suggests easy drag or skate modes exist (see "Reward exploits").
 - **Unfair comparison.** Same limits, randomization, and budget for both RL policies; classical baseline on the same model.
 
 ## Suggested ownership
@@ -128,7 +210,7 @@ Branch guidance:
 | --- | --- |
 | Hand model and environment | TBD |
 | Classical baseline (stand/walk 2D+3D) | Nicole (current) |
-| RL training and evaluation harness | TBD (Phase 3+) |
+| RL training and evaluation harness | Tien-Hao (Austin) Chen: pure RL + eval harness; tactile RL TBD |
 
 ## Planned stack
 
@@ -137,6 +219,19 @@ Python, MuJoCo, Gymnasium, Stable-Baselines3 (PPO), NumPy, Matplotlib.
 ## Workflow
 
 See `CLAUDE.md`. Never push to `main`; env changes go through `[ENV]` PRs and the changelog below; training branches rebase onto `main` after every env change.
+
+## Eval metrics changelog
+
+`scripts/eval_policy.py` stores `METRICS_VERSION` in every `eval_config.json`. Numbers from different versions are not comparable, and the script refuses to merge them into one folder.
+
+| Version | Date | Branch | Change | Why |
+| --- | --- | --- | --- | --- |
+| v1 | 2026-11-19 | `train/austin-ppo` | First version: slip from fingertip-site displacement; speed-based push recovery; pushes every 1–3 s in random horizontal directions. | — |
+| v2 | 2026-12-05 | `train/austin-ppo` | Tip slip = tangential speed of the contact point on the distal link while normal force > 1 mN. | v1 counted finger rolling as slip. Result: Walk2D really drags its stance index finger (0.7–1.0 m in 60 s). |
+| v3 | 2026-12-05 | `train/austin-ppo` | Push condition: pushes every 3–5 s, ±x on planar bases; posture-based recovery time replaced speed-based. | Slow gaits have near-zero, oscillating speed; 1–3 s pushes overlapped the 2 s window; y pushes do nothing on planar v1. |
+| v4 | 2026-12-06 | `train/austin-ppo` | Recovery time removed; added excess palm-height / upright drop over nominal no-push windows. Push survival unchanged. | v3 recovery time read 0 s at every force for Walk2D: pushes ≤ 0.8 N stay inside the gait's own oscillation (~9–10 mm drop with or without a push). |
+| v5 | 2026-12-06 | `train/austin-ppo` | Excess drop averaged over survived pushes only. | In v4 the two Walk2D falls at 1.0 and 1.2 N (~7 cm drops) made up the whole +4.6 mm excess; the 29 survived pushes had +0.6–0.7 mm. Falls are already counted by push survival. |
+| v6 | 2026-12-06 | `train/austin-ppo` | Added base-limit support: `base_limit_frac`, `base_limit_torque_mean_Nm`, per-joint fractions. | Walk2D, Walk3D and the hold pose rest on the `root_pitch` limit (+1.2 rad) 76–99% of the time with 57–107 mN·m. |
 
 ## Env changelog
 
