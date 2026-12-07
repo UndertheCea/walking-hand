@@ -82,6 +82,12 @@ def build_parser():
     g.add_argument("--forward-speed-cap", type=float, default=0.0,
                    help="m/s; forward reward stops growing above this speed (0 = off), so sprinting/lunging"
                         " never pays more than walking at the cap")
+    g.add_argument("--overspeed", default="cap", choices=["cap", "penalty"],
+                   help="above --forward-speed-cap: cap = excess earns nothing; penalty = excess is a net loss")
+    g.add_argument("--slip-penalty", type=float, default=0.0,
+                   help="walking rule R4: reward -= this x summed fingertip sliding speed (m/s) per step")
+    g.add_argument("--recontact-penalty", type=float, default=0.0,
+                   help="walking rule R5: reward -= this per fingertip re-contact after < 0.06 s off the floor")
     g.add_argument("--residual-scale", type=float, default=0.0,
                    help="> 0: policy acts as a correction around the stand pose, env action ="
                         " clip(stand + scale * policy, -1, 1) (ResidualAction); 0: absolute joint targets")
@@ -172,6 +178,9 @@ def main():
                     self.start_x[i] = x
                 self.buf["x_velocity"].append(info.get("x_velocity", np.nan))
                 self.buf.setdefault("forward_capped", []).append(float(info.get("forward_capped", False)))
+                self.buf.setdefault("gait_slip_speed", []).append(float(info.get("gait_slip_speed", 0.0)))
+                self.buf.setdefault("gait_short_recontacts_per_s", []).append(
+                    float(info.get("gait_short_recontacts", 0)) * 50.0)
                 self.buf["palm_height"].append(info.get("palm_height", np.nan))
                 self.buf["upright"].append(info.get("upright", np.nan))
                 self.buf.setdefault("base_limit", []).append(float(info.get("base_limit", False)))
@@ -213,7 +222,9 @@ def main():
     # Guard inside Monitor (see GuardedEnv), so episodes the guard ends are recorded and evaluated.
     guard_kwargs = dict(mode=args.limit_guard, penalty=args.limit_penalty, palm_drag=not args.no_palm_drag_guard,
                         flight=args.flight_guard, nontip=args.nontip_guard, alternation=args.alternation_guard,
-                        alternation_penalty=args.alternation_penalty, forward_speed_cap=args.forward_speed_cap)
+                        alternation_penalty=args.alternation_penalty, forward_speed_cap=args.forward_speed_cap,
+                        overspeed=args.overspeed, slip_penalty=args.slip_penalty,
+                        recontact_penalty=args.recontact_penalty)
     guarded = GuardedEnv(args.env, residual_scale=args.residual_scale, **guard_kwargs)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
     venv = make_vec_env(guarded, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,

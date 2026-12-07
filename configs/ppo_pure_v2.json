@@ -20,6 +20,9 @@
   "alternation_guard": "penalty",
   "alternation_penalty": 2.0,
   "forward_speed_cap": 0.05,
+  "overspeed": "penalty",
+  "slip_penalty": 10.0,
+  "recontact_penalty": 0.5,
   "residual_scale": 0.3,
   "lr": 0.0003,
   "n_steps": 1024,
@@ -41,5 +44,6 @@
     "alive_bonus=1.0"
   ],
   "_why_residual": "policy outputs a correction around the stand pose (ResidualAction); zero output holds the pose",
-  "_why_reward": "alive_bonus 1.0 and forward_speed_cap 0.05 m/s: at the cap forward reward = 20 x 0.05 = 1.0 per step, no more than staying alive, so lunging/sprinting never beats walking (2026-12-07 lunge run)"
+  "_why_reward": "alive_bonus 1.0 and forward_speed_cap 0.05 m/s: at the cap forward reward = 20 x 0.05 = 1.0 per step, no more than staying alive, so lunging/sprinting never beats walking (2026-12-07 lunge run)",
+  "_why_r4_r5": "R4 slip_penalty 10 x sliding speed (m/s): skating at 16 cm/s costs 1.6/step, more than staying alive; R5 recontact_penalty 0.5 per tap; overspeed penalty makes speed above the cap a net loss (2026-12-07 skating run)"
 }

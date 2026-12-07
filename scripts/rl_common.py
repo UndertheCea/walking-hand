@@ -253,14 +253,18 @@ def _guard_class():
         flight / nontip ("terminate" | "off"): R1 / R3 of GaitTracker end the episode.
         alternation ("penalty" | "terminate" | "off"): R2; "penalty" subtracts alternation_penalty per
             same-finger repeat (default while learning; switch to "terminate" once the policy alternates).
-        forward_speed_cap (m/s, 0 = off): forward reward is capped at this speed.
+        forward_speed_cap (m/s, 0 = off): forward reward is capped at this speed; overspeed="penalty"
+            also subtracts the excess once more, so speed above the cap is a net loss.
+        slip_penalty: R4, reward -= slip_penalty x (sum of fingertip sliding speeds, m/s) per step.
+        recontact_penalty: R5, reward -= recontact_penalty per short re-contact.
         Adds info["base_limit"] (bool), info["base_limit_torque"] (N*m), gait fields and
         info["guard_end"] (None, "base_limit", "palm_drag", "flight", "non_tip" or "alternation").
         Evaluation does NOT use this wrapper; it measures the same rules as metrics instead.
         """
 
         def __init__(self, env, mode="terminate", penalty=1.0, palm_drag=True, flight="terminate",
-                     nontip="terminate", alternation="penalty", alternation_penalty=1.0, forward_speed_cap=0.0):
+                     nontip="terminate", alternation="penalty", alternation_penalty=1.0, forward_speed_cap=0.0,
+                     overspeed="cap", slip_penalty=0.0, recontact_penalty=0.0):
             super().__init__(env)
             for name, val, ok in (("mode", mode, ("terminate", "penalty", "off")),
                                   ("flight", flight, ("terminate", "off")), ("nontip", nontip, ("terminate", "off")),
@@ -271,6 +275,10 @@ def _guard_class():
             self.flight, self.nontip = flight, nontip
             self.alternation, self.alternation_penalty = alternation, float(alternation_penalty)
             self.forward_speed_cap = float(forward_speed_cap)
+            if overspeed not in ("cap", "penalty"):
+                raise ValueError(f"unknown overspeed mode {overspeed!r}")
+            self.overspeed = overspeed
+            self.slip_penalty, self.recontact_penalty = float(slip_penalty), float(recontact_penalty)
             self.joint_ids = base_joint_ids(env.unwrapped)
             self.gait = GaitTracker(env.unwrapped)
 
@@ -286,7 +294,9 @@ def _guard_class():
             vx = float(info.get("x_velocity", 0.0))
             info["forward_capped"] = bool(self.forward_speed_cap > 0 and vx > self.forward_speed_cap)
             if info["forward_capped"]:
-                reward -= float(self.env.unwrapped.forward_reward_weight) * (vx - self.forward_speed_cap)
+                excess = float(self.env.unwrapped.forward_reward_weight) * (vx - self.forward_speed_cap)
+                # "cap": excess earns nothing; "penalty": excess also costs as much as it would have earned
+                reward -= excess * (2.0 if self.overspeed == "penalty" else 1.0)
             lim = base_limit_state(self.env.unwrapped, self.joint_ids)
             on_limit = bool(lim)
             info["base_limit"] = on_limit
@@ -304,6 +314,10 @@ def _guard_class():
             g = self.gait.update()
             info["gait_flight_run"], info["gait_steps"] = g["flight_run"], len(g["steps"])
             info["gait_repeat"], info["gait_nontip"] = g["repeat"], g["nontip"]
+            info["gait_slip_speed"] = float(sum(g["slip_speed"]))
+            info["gait_short_recontacts"] = g["short_recontacts"]
+            reward -= self.slip_penalty * info["gait_slip_speed"]                 # R4 (m/s summed over tips)
+            reward -= self.recontact_penalty * g["short_recontacts"]               # R5
             if self.flight == "terminate" and g["flight"] and not terminated:      # R1
                 terminated = True
                 info["guard_end"] = "flight"
@@ -384,17 +398,24 @@ class GaitTracker:
       R2 alternation: a step = a walking fingertip touching down after >= MIN_SWING steps off the floor;
          the same finger may not take two steps in a row.
       R3 fingertips only: no other part of the hand carries floor load (> CONTACT_N).
+      R4 no sliding: a fingertip in contact should not slide; slip_speed = horizontal speed of the
+         point on the distal link at its strongest floor contact (rolling gives 0).
+      R5 no tapping: a fingertip that leaves the floor must stay off >= MIN_SWING steps; touching
+         down again sooner is a short re-contact (high-frequency tapping / vibration).
     "Walking fingertips" are the distal links of the first n_fingers fingers (index, middle[, ring]);
     a curled finger touching the floor counts as non-fingertip contact.
     """
 
     def __init__(self, u):
+        import numpy as np
+
         m = u.model
         self.u = u
         sites = list(u.tip_sites[: int(getattr(u, "n_fingers", len(u.tip_sites)))])
         self.walk_bodies = [int(m.site_bodyid[i]) for i in sites]
         self.names = [m.site(int(i)).name.replace("_tip", "") for i in sites]
         self.floor = int(u.floor_geom)
+        self.jacp = np.zeros((3, m.nv))
         self.reset()
 
     def reset(self):
@@ -410,6 +431,7 @@ class GaitTracker:
         m, d = self.u.model, self.u.data
         f6 = np.zeros(6)
         tip_force = [0.0] * len(self.walk_bodies)
+        strongest = {}
         other, total = 0.0, 0.0
         for i in range(d.ncon):
             c = d.contact[i]
@@ -421,21 +443,32 @@ class GaitTracker:
             total += fn
             b = int(m.geom_bodyid[g])
             if b in self.walk_bodies:
-                tip_force[self.walk_bodies.index(b)] += fn
+                k = self.walk_bodies.index(b)
+                tip_force[k] += fn
+                if fn > strongest.get(k, (0.0, None))[0]:
+                    strongest[k] = (fn, c.pos.copy())
             else:
                 other += fn
         on = [f > CONTACT_N for f in tip_force]
+        slip = [0.0] * len(self.walk_bodies)  # R4: per tip, sliding speed at its strongest contact
+        for k, (fmax, pos) in strongest.items():
+            if fmax > CONTACT_N:
+                mujoco.mj_jac(m, d, self.jacp, None, pos, self.walk_bodies[k])
+                v = self.jacp @ d.qvel
+                slip[k] = float(np.hypot(v[0], v[1]))
         self.flight_run = 0 if any(on) else self.flight_run + 1
-        steps, repeat = [], False
+        steps, repeat, recontacts = [], False, 0
         for k, is_on in enumerate(on):
             if is_on:
                 if self.off[k] >= MIN_SWING:
                     steps.append(k)
                     repeat = repeat or (self.last_step == k)
                     self.last_step = k
+                elif self.off[k] > 0:
+                    recontacts += 1  # R5: back down after fewer than MIN_SWING steps off
                 self.off[k] = 0
             else:
                 self.off[k] += 1
         return {"on": on, "flight_run": self.flight_run, "flight": self.flight_run > FLIGHT_TOL,
                 "steps": steps, "repeat": repeat, "nontip_force": other, "total_force": total,
-                "nontip": other > CONTACT_N}
+                "nontip": other > CONTACT_N, "slip_speed": slip, "short_recontacts": recontacts}

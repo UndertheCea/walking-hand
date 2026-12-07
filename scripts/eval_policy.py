@@ -29,7 +29,7 @@ Conditions (--conditions, default: all three):
     friction   floor friction in FRICTIONS, including values outside the training range
     push       pushes of fixed magnitude PUSHES (N) every 3-5 s for 0.1 s, nominal friction
 
-Metrics (METRICS_VERSION 7; definitions also in roadmap.md, Phase 4):
+Metrics (METRICS_VERSION 8; definitions also in roadmap.md, Phase 4):
     fall           episode terminated by the env; end_reason says which rule
                    (upright = palm tilted past min_upright, palm_height = palm below min_palm_height)
     distance       forward x travel of the base over the episode (m); speed = distance / duration
@@ -52,7 +52,10 @@ Metrics (METRICS_VERSION 7; definitions also in roadmap.md, Phase 4):
                       same finger; steps_per_s
                    R3 fingertips only: nontip_load_frac / nontip_steps_frac = floor load on any
                       other part (including a curled, non-walking finger)
-                   walk_rules_ok = no R1, R2 or R3 violation in the whole episode
+                   R4 no sliding: r4_ok = slip_speed_in_contact_mps <= 1 cm/s
+                   R5 no tapping: short_recontacts_per_s = fingertip re-contacts after < 0.06 s
+                      off the floor; r5_ok = none
+                   walk_rules_ok = r1_ok .. r5_ok all true for the whole episode
     push recovery  pushes every 3-5 s so 2 s windows never overlap; on a planar base pushes are
                    along +/-x (--push-axis auto). Per push: survived = no termination within
                    2 s after it ends (main metric); peak palm-height / upright drop in that
@@ -83,6 +86,10 @@ Metrics changelog (bump METRICS_VERSION on any change; results of different vers
                     walk_rules_ok. Walk2D: 184 flights of 1-4 steps, 84% same-finger repeats
                     (index planted and dragged, middle taps); Walk3D: 39% repeats; the first PPO
                     run hopped on the middle finger (62% no fingertip contact, 98% repeats)
+    v8  2026-12-07  added R4 (no sliding: mean contact sliding speed <= 1 cm/s) and R5 (no
+                    re-contact after < 0.06 s off) to walk_rules_ok, plus r1_ok..r5_ok and
+                    short_recontacts_per_s. The stage-2 walk policy passed R1-R3 while skating:
+                    synchronous high-frequency tapping, 1.3 m slip per m, 1995 short re-contacts
 
 Every condition value uses the same episode seeds (--seed-base + 0..N-1), so
 controllers are compared on identical initial states and push timings.
@@ -121,7 +128,8 @@ PUSH_INTERVAL_S = (3.0, 5.0) # push condition: time between pushes, longer than 
 PRE_PUSH_WINDOW_S = 1.0      # posture reference: mean palm height and upright over this long before the push
 NOMINAL_WINDOW_STRIDE_S = 0.5  # stride of the matching no-push windows used as the drop baseline
 CONTACT_THRESHOLD = 1e-3     # N; a fingertip counts as in contact above this force (touch and slip alike)
-METRICS_VERSION = 7         # bump whenever a metric definition changes; results of different versions never merge
+SLIP_SPEED_MAX = 0.01        # m/s; R4 passes when the mean sliding speed of fingertips in contact is at most this
+METRICS_VERSION = 8         # bump whenever a metric definition changes; results of different versions never merge
 
 
 # --------------------------------------------------------------------------- controllers
@@ -244,6 +252,7 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
     gait = GaitTracker(u)  # walking rules R1-R3, same definition as the training guard
     g_noflight, g_flights, g_maxflight, g_steps, g_repeats, g_nontip_steps = 0, 0, 0, 0, 0, 0
     g_nontip_force, g_total_force = 0.0, 0.0
+    g_recontacts = 0
 
     obs, info = env.reset(seed=seed, options=reset_options or {})
     ctrl.reset(env)
@@ -284,6 +293,7 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
         g_steps += len(gs["steps"])
         g_repeats += gs["repeat"]
         g_nontip_steps += gs["nontip"]
+        g_recontacts += gs["short_recontacts"]
         g_nontip_force += gs["nontip_force"]
         g_total_force += gs["total_force"]
         if frames is not None:
@@ -313,7 +323,10 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
         "alternation_repeat_frac": g_repeats / max(g_steps - 1, 1),
         "nontip_steps_frac": g_nontip_steps / steps if steps else 0.0,
         "nontip_load_frac": g_nontip_force / g_total_force if g_total_force else 0.0,
-        "walk_rules_ok": bool(g_flights == 0 and g_repeats == 0 and g_nontip_steps == 0),
+        "short_recontacts_per_s": g_recontacts / (steps * dt) if steps else 0.0,
+        "r1_ok": g_flights == 0, "r2_ok": g_repeats == 0, "r3_ok": g_nontip_steps == 0,
+        "r4_ok": bool(slip_steps.sum() == 0 or slip.sum() / (slip_steps.sum() * dt) <= SLIP_SPEED_MAX),
+        "r5_ok": g_recontacts == 0,
         "slip_total_m": float(slip.sum()),
         "slip_speed_in_contact_mps": (float(slip.sum() / (slip_steps.sum() * dt)) if slip_steps.sum() else 0.0),
         "slip_per_m_walked": float(slip.sum() / distance) if distance > 1e-3 else math.nan,
@@ -322,6 +335,7 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
            for k, n in enumerate(tip_names)},
         "friction": float(info["friction"]),
     }
+    ep["walk_rules_ok"] = all(ep[f"r{i}_ok"] for i in range(1, 6))
     pushes = analyse_pushes(np.array(pushing, dtype=bool), heights, uprights, dt, steps, bool(terminated))
     ep["nominal_window_height_drop_m"], ep["nominal_window_upright_drop"] = nominal_window_drops(
         heights, uprights, dt, int(np.sum(pushing)))
@@ -485,7 +499,8 @@ def ci95(x):
 SUMMARY_METRICS = ["fell", "distance_m", "mean_speed_mps", "slip_total_m", "slip_per_m_walked",
                    "mean_palm_height_m", "min_palm_height_m", "palm_drag_frac", "base_limit_frac",
                    "base_limit_torque_mean_Nm", "push_survival_rate", "walk_rules_ok", "flight_violations",
-                   "no_tip_contact_frac", "steps_per_s", "alternation_repeat_frac", "nontip_load_frac"]
+                   "no_tip_contact_frac", "steps_per_s", "alternation_repeat_frac", "nontip_load_frac",
+                   "short_recontacts_per_s", "r1_ok", "r2_ok", "r3_ok", "r4_ok", "r5_ok"]
 END_REASONS = ["upright", "palm_height", "roll", "pitch", "other"]
 
 
@@ -660,6 +675,7 @@ def main():
         "seed_base": args.seed_base, "max_episode_steps": args.max_episode_steps, "push_axis": args.push_axis,
         "stochastic": args.stochastic, "contact_threshold_N": CONTACT_THRESHOLD,
         "metrics_version": METRICS_VERSION, "flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING,
+        "slip_speed_max": SLIP_SPEED_MAX,
     })
     kept_rows, kept_push = [], []
     cfg_path = out_dir / "eval_config.json"
