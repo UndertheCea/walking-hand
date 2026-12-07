@@ -135,7 +135,8 @@ def build_controller(args):
             raise SystemExit(f"model not found: {model_path}")
         if vn_path is None:
             print("WARNING: no vecnormalize.pkl found; running the policy on raw observations.")
-        ctrl = PPOPolicy(model_path, vn_path, deterministic=not args.stochastic)
+        ctrl = PPOPolicy(model_path, vn_path, deterministic=not args.stochastic,
+                         residual_scale=float(cfg.get("residual_scale", 0.0) or 0.0))
         env_id = args.env or cfg["env_id"]
         if args.env and args.env != cfg["env_id"]:
             print(f"WARNING: evaluating on {args.env} but the policy was trained on {cfg['env_id']}.")

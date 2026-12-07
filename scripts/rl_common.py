@@ -134,13 +134,16 @@ def _first_existing(*paths):
 class PPOPolicy:
     """Wrap a saved SB3 PPO model (plus its VecNormalize obs statistics) as a controller."""
 
-    def __init__(self, model_path: Path, vecnorm_path: Path | None, deterministic: bool = True):
+    def __init__(self, model_path: Path, vecnorm_path: Path | None, deterministic: bool = True,
+                 residual_scale: float = 0.0):
         import pickle
 
         from stable_baselines3 import PPO
 
         self.model = PPO.load(str(model_path), device="cpu")
         self.deterministic = deterministic
+        self.residual_scale = float(residual_scale)  # policy trained with ResidualAction: same mapping here
+        self.base_action = None
         self.obs_rms, self.clip_obs, self.epsilon = None, 10.0, 1e-8
         if vecnorm_path is not None:
             # Read only the statistics so no dummy VecEnv is needed.
@@ -152,7 +155,7 @@ class PPOPolicy:
                 self.epsilon = vn.epsilon
 
     def reset(self, env):
-        pass
+        self.base_action = env.unwrapped.prev_action.copy()
 
     def act(self, obs, env=None):
         import numpy as np
@@ -161,6 +164,8 @@ class PPOPolicy:
             obs = np.clip((obs - self.obs_rms.mean) / np.sqrt(self.obs_rms.var + self.epsilon),
                           -self.clip_obs, self.clip_obs)
         action, _ = self.model.predict(obs.astype(np.float32), deterministic=self.deterministic)
+        if self.residual_scale > 0:
+            return residual_to_env_action(self.base_action, action, self.residual_scale)
         return action
 
 
@@ -223,12 +228,14 @@ class GuardedEnv:
     pickles into SubprocVecEnv workers.
     """
 
-    def __init__(self, env_id, **guard_kwargs):
-        self.env_id, self.guard_kwargs = env_id, guard_kwargs
+    def __init__(self, env_id, residual_scale=0.0, **guard_kwargs):
+        self.env_id, self.residual_scale, self.guard_kwargs = env_id, float(residual_scale), guard_kwargs
 
     def __call__(self, **env_kwargs):
         env = make_env(self.env_id, {k: v for k, v in env_kwargs.items() if k != "max_episode_steps"},
                        max_episode_steps=env_kwargs.get("max_episode_steps"))
+        if self.residual_scale > 0:
+            env = ResidualAction(env, self.residual_scale)  # inside the guard, which sees the real env step
         return BaseLimitGuard(env, **self.guard_kwargs)
 
 
@@ -308,6 +315,50 @@ def _guard_class():
 
 def BaseLimitGuard(env, **kw):  # noqa: N802  (class built lazily so importing rl_common needs no gymnasium)
     return _guard_class()(env, **kw)
+
+
+# --------------------------------------------------------------------------- residual actions
+def residual_to_env_action(base, residual, scale):
+    """env action = clip(base + scale * clip(residual, -1, 1), -1, 1)."""
+    import numpy as np
+
+    return np.clip(np.asarray(base) + scale * np.clip(np.asarray(residual, dtype=float), -1.0, 1.0), -1.0, 1.0)
+
+
+def _residual_class():
+    import gymnasium as gym
+
+    class _ResidualAction(gym.Wrapper):
+        """Policy outputs a correction around the stand pose instead of absolute joint targets.
+
+        env action = clip(stand + scale * policy action, -1, 1), where "stand" is the env's action at
+        reset (env.unwrapped.prev_action, the stand keyframe). Zero policy output holds the stand
+        pose. Without this, zero maps to the middle of every joint range, so an untrained policy
+        lifts both fingertips on its first step and the walking rules end the episode at once
+        (stand test 2026-12-07: 2.8 steps per episode at the start).
+        The action space and limits seen by the env are unchanged (9-D targets in [-1, 1]); this is
+        the policy's parameterization, applied identically to pure and tactile RL and recorded in
+        config.json. Same idea as scripts/train_residual_ppo.py (residual around Stand3D).
+        """
+
+        def __init__(self, env, scale):
+            super().__init__(env)
+            self.scale = float(scale)
+            self.base = None
+
+        def reset(self, **kwargs):
+            out = self.env.reset(**kwargs)
+            self.base = self.env.unwrapped.prev_action.copy()
+            return out
+
+        def step(self, action):
+            return self.env.step(residual_to_env_action(self.base, action, self.scale))
+
+    return _ResidualAction
+
+
+def ResidualAction(env, scale):  # noqa: N802
+    return _residual_class()(env, scale)
 
 
 # --------------------------------------------------------------------------- walking rules (R1-R3)

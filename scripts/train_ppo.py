@@ -76,6 +76,9 @@ def build_parser():
                    help="walking rule R2: the same finger may not step twice in a row; penalty while learning,"
                         " terminate once the policy alternates")
     g.add_argument("--alternation-penalty", type=float, default=1.0, help="reward subtracted per R2 violation")
+    g.add_argument("--residual-scale", type=float, default=0.0,
+                   help="> 0: policy acts as a correction around the stand pose, env action ="
+                        " clip(stand + scale * policy, -1, 1) (ResidualAction); 0: absolute joint targets")
     g.add_argument("--max-episode-steps", type=int, default=None,
                    help="training episode length (default: the env's registered limit, 1000 = 20 s)")
 
@@ -204,7 +207,7 @@ def main():
     guard_kwargs = dict(mode=args.limit_guard, penalty=args.limit_penalty, palm_drag=not args.no_palm_drag_guard,
                         flight=args.flight_guard, nontip=args.nontip_guard, alternation=args.alternation_guard,
                         alternation_penalty=args.alternation_penalty)
-    guarded = GuardedEnv(args.env, **guard_kwargs)
+    guarded = GuardedEnv(args.env, residual_scale=args.residual_scale, **guard_kwargs)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
     venv = make_vec_env(guarded, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,
                         env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs})
@@ -250,6 +253,7 @@ def main():
         "n_envs": args.n_envs,
         "norm_reward": not args.no_norm_reward,
         "guard": guard_kwargs,
+        "residual_scale": args.residual_scale,
         "walking_rules": {"flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING, "contact_N": CONTACT_N},
         "max_episode_steps": args.max_episode_steps,
         "config_file": args.config,
