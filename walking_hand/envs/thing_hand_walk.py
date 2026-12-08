@@ -48,9 +48,9 @@ TOUCH_SENSORS = ["index_touch", "middle_touch", "ring_touch"]
 TIP_SITES = ["index_tip", "middle_tip", "ring_tip"]
 FINGER_NAMES = ("index", "middle", "ring")
 
-# Planar stand ctrl / lock targets (indices 0, 3, 6 = abds).
+# Planar stand ctrl / lock targets (Austin fingertip-balance pose; indices 0, 3, 6 = abds).
 STAND_CTRL = np.array(
-    [-0.0727, 0.7260, 0.0632, -0.1129, 0.9953, 0.1237, -0.1500, 0.9500, 0.1000],
+    [-0.0696, 0.7723, 0.0860, -0.1107, 1.0872, 0.1367, 0.0000, 1.4500, 1.4000],
     dtype=np.float64,
 )
 # Curl ring off the floor for two-finger runs (abd, mcp, pip held fixed).

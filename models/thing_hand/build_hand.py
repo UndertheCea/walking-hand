@@ -305,7 +305,7 @@ xml = f"""<!--
 QPITCH = "0.92388 0 0.38268 0"   # palm pitched 45 deg nose-down (fixed inspection only)
 PLANAR_ROOT = """      <joint name="root_x" type="slide" axis="1 0 0" damping="0"/>
       <joint name="root_z" type="slide" axis="0 0 1" damping="0"/>
-      <joint name="root_pitch" type="hinge" axis="0 1 0" range="-1.2 1.2" damping="0.02"/>"""
+      <joint name="root_pitch" type="hinge" axis="0 1 0" damping="0.02"/>"""
 if PLANAR_BASE:
     open(os.path.join(out, "thing_hand.xml"), "w").write(
         xml.replace("@BASE@", "").replace("@ROOTJOINT@", PLANAR_ROOT))
@@ -316,19 +316,20 @@ open(os.path.join(out, "thing_hand_fixed.xml"), "w").write(
     xml.replace("@BASE@", f'pos="0 0 0.30" quat="{QPITCH}"').replace("@ROOTJOINT@", "      <!-- base fixed to the world (inspection) -->")
        .replace('<mujoco model="thing_hand">', '<mujoco model="thing_hand_fixed">'))
 
-# Tall three-finger stand (index/middle/ring): CoM in tip triangle, palm ~10 cm.
+# Tall three-finger stand: fingertip balance without a pitch-limit support.
+# Pose from Austin stand_test_v1_residual candidate (pitch ~0.78).
 # (abd, mcp, pip, dip)
 stand = {
-    "index": (-0.0727, 0.7260, 0.0632, 0.0632 * COUPLE),
-    "middle": (-0.1129, 0.9953, 0.1237, 0.1237 * COUPLE),
-    "ring": (-0.1500, 0.9500, 0.1000, 0.1000 * COUPLE),
+    "index": (-0.0695, 0.7752, 0.0896, 0.0896 * COUPLE),
+    "middle": (-0.1111, 1.0952, 0.1451, 0.1451 * COUPLE),
+    "ring": (0.0000, 1.4495, 1.3999, 1.3999 * COUPLE),
 }
 qf = []
 for fname in FINGERS:
     if fname in stand: qf += list(stand[fname])
 # Planar qpos: root_x, root_z, root_pitch, then finger joints in tree order.
-q = [-0.0781, 0.1377, 0.8402] + qf
-ctrl = [*stand["index"][:3], *stand["middle"][:3], *stand["ring"][:3]]
+q = [-0.0814, 0.1377, 0.7815] + qf
+ctrl = [-0.0696, 0.7723, 0.0860, -0.1107, 1.0872, 0.1367, 0.0000, 1.4500, 1.4000]
 scene = f"""<mujoco model="thing_hand scene">
   <include file="thing_hand.xml"/>
   <statistic center="0.05 0 0.05" extent="0.3"/>

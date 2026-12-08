@@ -9,7 +9,8 @@ Writes:
   thing_hand_spatial.xml / scene_spatial.xml (y + yaw unlocked; full xyz+rpy hinges)
   thing_hand_free.xml / scene_free.xml       (freejoint)
 
-Planar ``thing_hand.xml`` / ``scene.xml`` are left unchanged (baseline).
+Also rewrites planar ``scene.xml`` stand keyframe (root joints live in
+``thing_hand.xml`` and must be edited there / via ``build_hand.py``).
 """
 from __future__ import annotations
 
@@ -18,35 +19,37 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
+# Base rotation hinges have no `range`: a joint limit must not act as a support
+# (Austin / roadmap: fingertip balance, base_limit_frac ≈ 0).
 PLANAR_ROOT = """      <!-- Planar walking plane: +x forward, +z up, pitch about +y. -->
       <joint name="root_x" type="slide" axis="1 0 0" damping="0"/>
       <joint name="root_z" type="slide" axis="0 0 1" damping="0"/>
-      <joint name="root_pitch" type="hinge" axis="0 1 0" range="-1.2 1.2" damping="0.02"/>"""
+      <joint name="root_pitch" type="hinge" axis="0 1 0" damping="0.02"/>"""
 
 # Full floating base with explicit joints: unlocks lateral y and yaw.
 SPATIAL_ROOT = """      <!-- Spatial: slide x/y/z + hinge roll/pitch/yaw (y and yaw unlocked). -->
       <joint name="root_x" type="slide" axis="1 0 0" damping="0"/>
       <joint name="root_y" type="slide" axis="0 1 0" damping="0"/>
       <joint name="root_z" type="slide" axis="0 0 1" damping="0"/>
-      <joint name="root_yaw" type="hinge" axis="0 0 1" range="-1.2 1.2" damping="0.02"/>
-      <joint name="root_pitch" type="hinge" axis="0 1 0" range="-1.2 1.2" damping="0.02"/>
-      <joint name="root_roll" type="hinge" axis="1 0 0" range="-0.8 0.8" damping="0.02"/>"""
+      <joint name="root_yaw" type="hinge" axis="0 0 1" damping="0.02"/>
+      <joint name="root_pitch" type="hinge" axis="0 1 0" damping="0.02"/>
+      <joint name="root_roll" type="hinge" axis="1 0 0" damping="0.02"/>"""
 
 FREE_ROOT = """      <!-- Free floating base: 6 DOF (3 slide + 3 ball via freejoint). -->
       <freejoint name="root"/>"""
 
-# Tall planar stand pose. index, middle, ring.
-# Finger qpos: (abd,mcp,pip,dip=0.7*pip) × 3; ctrl is the 9 actuated joints.
+# Tall planar stand (Austin stand_test_v1_residual candidate): balances on tips
+# without leaning on a pitch stop. Finger qpos: (abd,mcp,pip,dip=0.7*pip) × 3.
 FINGER_Q = (
-    "-0.0727 0.7260 0.0632 0.0443 "
-    "-0.1129 0.9953 0.1237 0.0866 "
-    "-0.1500 0.9500 0.1000 0.0700"
+    "-0.0695 0.7752 0.0896 0.0630 "
+    "-0.1111 1.0952 0.1451 0.1020 "
+    "0.0000 1.4495 1.3999 0.9799"
 )
-CTRL = "-0.0727 0.7260 0.0632 -0.1129 0.9953 0.1237 -0.1500 0.9500 0.1000"
-# Planar root: x, z, pitch.
-PLANAR_ROOT_Q = "-0.0781 0.1377 0.8402"
-# Spatial tall stand (y + yaw unlocked). Three-tip support triangle.
-SPATIAL_ROOT_Q = "-0.0781 0.0000 0.1380 0.0000 0.8400 0.0000"
+CTRL = "-0.0696 0.7723 0.0860 -0.1107 1.0872 0.1367 0.0000 1.4500 1.4000"
+# Planar root: x, z, pitch (~0.78, was 0.84 which crept onto the old ±1.2 stop).
+PLANAR_ROOT_Q = "-0.0814 0.1377 0.7815"
+# Spatial tall stand (y + yaw unlocked). Same pitch; keep 3-tip triangle fingers.
+SPATIAL_ROOT_Q = "-0.0814 0.0000 0.1377 0.0000 0.7815 0.0000"
 SPATIAL_FINGER_Q = (
     "-0.3255 0.8383 0.0533 0.0373 "
     "-0.2717 0.9833 0.0985 0.0690 "
@@ -55,8 +58,8 @@ SPATIAL_FINGER_Q = (
 SPATIAL_CTRL = (
     "-0.3255 0.8383 0.0533 -0.2717 0.9833 0.0985 -0.1443 0.8079 0.0371"
 )
-# Freejoint: tall FK as free pose (pos + quat for pitch=0.84).
-FREE_ROOT_Q = "-0.0781 0.0000 0.1380 0.9130 0.0000 0.4079 0.0000"
+# Freejoint: tall FK as free pose (pos + quat for pitch=0.7815 about +y).
+FREE_ROOT_Q = "-0.0814 0.0000 0.1377 0.9246 0.0000 0.3810 0.0000"
 
 # Palm mass: 0.226 (2F×3 motors) / 0.280 (3F×3 motors).
 PALM_MASS_9 = "0.280"
@@ -165,13 +168,22 @@ def main() -> None:
             ctrl=SPATIAL_CTRL,
         )
     )
+    (HERE / "scene.xml").write_text(
+        _scene(
+            "thing_hand.xml",
+            "thing_hand scene",
+            f"{PLANAR_ROOT_Q} {FINGER_Q}",
+            "Planar tall stand (Austin fingertip-balance pose); palm ~10 cm; no pitch stop.",
+            ctrl=CTRL,
+        )
+    )
     # Drop legacy roll-only scenes if present.
     for legacy in ("thing_hand_roll.xml", "scene_roll.xml"):
         p = HERE / legacy
         if p.exists():
             p.unlink()
-    print("wrote thing_hand_{spatial,free}.xml and scene_{spatial,free}.xml")
-    print(f"planar root q kept in scene.xml: {PLANAR_ROOT_Q}")
+    print("wrote thing_hand_{spatial,free}.xml and scene_{spatial,free,planar}.xml")
+    print(f"planar stand qpos: {PLANAR_ROOT_Q} {FINGER_Q}")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 Team: Nicole Shen, Tien-Hao Chen, Cheng-Yi Chen
 Drafted: 2026-11-13
-Updated: 2026-12-02
+Updated: 2026-12-07
 Final deadline: TBD (fill in; phase lengths below assume about four weeks)
 
 ## Goal
@@ -21,8 +21,8 @@ Question: how much does tactile feedback help learned walking when friction chan
 
 | Mode | Env | Controllers | Script |
 | --- | --- | --- | --- |
-| Planar stand / walk | `WalkingHand-v1`, `finger_config="2"` | `Stand2DController`, `Walk2DController` | `scripts/run_2d.py` |
-| Spatial stand / walk | `WalkingHand-v2` (default spatial, 3F) | `Stand3DController`, `Walk3DController` | `scripts/run_3d.py` |
+| Planar stand / walk | `WalkingHand-v3` (v1 alias), `finger_config="2"` | `Stand2DController`, `Walk2DController` | `scripts/run_2d.py` |
+| Spatial stand / walk | `WalkingHand-v4` (v2 alias; default spatial, 3F) | `Stand3DController`, `Walk3DController` | `scripts/run_3d.py` |
 
 - Episodes in baseline scripts: **60 s** (`max_episode_steps=3000` at 50 Hz).
 - Action space is always **9-D** (ring held when 2F).
@@ -37,13 +37,14 @@ With two fingertips, single-leg swing is statically unstable in free 3D.
 
 Decision:
 
-- **Planar + 2 fingertips** for the locked baseline (`WalkingHand-v1`).
-- **Spatial + 3 fingertips** for unlocked tall stand/walk (`WalkingHand-v2`).
+- **Planar + 2 fingertips** for the locked baseline (`WalkingHand-v3` / v1 alias).
+- **Spatial + 3 fingertips** for unlocked tall stand/walk (`WalkingHand-v4` / v2 alias).
+- **No base rotation joint limits** (`root_pitch` / `root_roll` / `root_yaw` have no `range=`). The hand must balance on fingertips (`base_limit_frac ≈ 0`); limit torque must not act as a support (resolved 2026-12-07; see Env changelog).
 
 Branch guidance:
 
-- Locked planar work → `WalkingHand-v1` / `run_2d.py`.
-- Unlocked spatial work → `WalkingHand-v2` / `run_3d.py` (do not re-run planar baselines here).
+- Locked planar work → `WalkingHand-v3` (or `v1`) / `run_2d.py`.
+- Unlocked spatial work → `WalkingHand-v4` (or `v2`) / `run_3d.py` (do not re-run planar baselines here).
 
 ## Phases
 
@@ -143,6 +144,7 @@ Newest first. Every env change adds an entry here (see `CLAUDE.md`, rule 3).
 
 | Date | Env version | Change | Action for training branches |
 | --- | --- | --- | --- |
+| 2026-12-07 | `WalkingHand-v3` / `WalkingHandTactile-v3` (planar; v1/v0 aliases), `WalkingHand-v4` / `WalkingHandTactile-v4` (spatial; v2 aliases) | **Remove pitch-limit fake support:** drop `range=` on base rotation hinges (`root_pitch`, and spatial `root_roll`/`root_yaw`) so MuJoCo cannot supply limit torque. New tall stand keyframe from Austin `stand_test_v1_residual` candidate (pitch ≈ 0.7815, fingertip balance, `base_limit_frac≈0`). Prefer `*-v3` / `*-v4` in new work; old ids keep working as aliases. | Rebase. Retrain all PPO; retune classical Stand/Walk gains so nominal `base_limit_frac≈0`. Old matrix runs that leaned on the ±1.2 stop are unguarded exploit baselines, not final. |
 | 2026-12-02 | scenes (no id bump; nominal µ=1 unchanged) | **Floor friction fix:** `priority="1"` on floor geoms so `reset(options={"friction": f})` / `friction_range` actually change tip–floor contact µ. Before: MuJoCo max-combined with tip `col` µ=1.0, so f&lt;1.0 had no effect (Austin PPO open issue). | Rebase. Any friction-randomized PPO must retrain; nominal-µ=1 runs are unchanged. |
 | 2026-12-02 | docs / baseline API (no env bump) | Classical controllers renamed/split: `Stand2D`/`Walk2D`/`Stand3D`/`Walk3D`. Baseline scripts fixed at 60 s. Action always 9-D. Docs updated for RL handoff. | No retrain required for env physics. Import new controller names if wrapping residual baseline. |
 | 2026-12-01 | `WalkingHand-v2`, `WalkingHandTactile-v2` (v1 unchanged) | Configurable `base_mode` (`planar` / `spatial` / `free`). `spatial` unlocks y + yaw. Scenes: `scene_spatial.xml`, `scene_free.xml`. v2 obs extras. `finger_config` 2 vs 3. | Prefer `*-v2` + explicit `base_mode` for unlocked work. |

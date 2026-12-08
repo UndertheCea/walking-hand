@@ -35,7 +35,7 @@
       <!-- Planar walking plane: +x forward, +z up, pitch about +y. -->
       <joint name="root_x" type="slide" axis="1 0 0" damping="0"/>
       <joint name="root_z" type="slide" axis="0 0 1" damping="0"/>
-      <joint name="root_pitch" type="hinge" axis="0 1 0" range="-1.2 1.2" damping="0.02"/>
+      <joint name="root_pitch" type="hinge" axis="0 1 0" damping="0.02"/>
       <body name="palm">
         <site name="imu" pos="0.0456 -0.0078 -0.0031" size="0.005"/>
         <geom name="palm_col" class="col" type="box" size="0.0456 0.0408 0.0166" pos="0.0456 -0.0078 -0.0031" mass="0.19"/>
