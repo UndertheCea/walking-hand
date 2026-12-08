@@ -185,6 +185,22 @@ Tooling:
 
 ### Phase 4: Evaluation (~0.5 week)
 
+- First comparison (2026-12-07, provisional: main @ `a43b3f0`, base limit still in the env; metrics v9; 20 episodes × 60 s per condition value, same seeds; `walk_v1_slip50` best model vs Walk2D on v1; pushes ±x every 3–5 s):
+
+  | Condition | PPO fall | PPO distance | PPO `walk_rules_ok` | Walk2D fall | Walk2D distance | Walk2D on pitch limit |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | nominal | 0% | 193 cm | 75% | 0% | 70 cm | 75% |
+  | friction 0.1 / 0.2 / 0.3 | 0 / 0 / 0% | −22 / 77 / 46 cm | 0 / 0 / 10% | 0 / 5 / 0% | −51 / −53 / −52 cm | 94 / 88 / 88% |
+  | friction 0.5 / 0.8 | 0 / 0% | 135 / 187 cm | 30 / 70% | 0 / 0% | −31 / 28 cm | 84 / 79% |
+  | friction 1.5 / 2.0 | 0 / 0% | 193 / 191 cm | 70 / 80% | 5 / 0% | 125 / 151 cm | 69 / 72% |
+  | push 0.2 / 0.4 N | 0 / 0% | 194 / 168 cm | 75 / 35% | 0 / 0% | 71 / 69 cm | 76 / 75% |
+  | push 0.6 / 0.8 N | 0 / 0% | 64 / 30 cm | 0 / 0% | 0 / 20% | 68 / 67 cm | 75 / 74% |
+  | push 1.0 / 1.2 N | 0 / 0% | 22 / 31 cm | 0 / 0% | 60 / 65% | 39 / 35 cm | 70 / 70% |
+
+  - Nominal: PPO walks 2.8× farther, meets the walking rules in 75% of episodes (Walk2D 0%: it fails R2, R4, R5 and leans on the pitch limit), slips 0.25 m per m vs 1.65.
+  - Friction: neither falls. Walk2D slides backward at friction ≤ 0.5 while leaning on the limit; PPO keeps moving forward from 0.2 up, degrades below 0.5, and at 0.1 breaks the rules (taps and slides, 5 short re-contacts per s). PPO was trained with friction 0.3–1.5.
+  - Pushes: PPO never terminates (100% of pushes survived), but from 0.6 N on it stops walking (distance 64 → 22 cm) and survives by breaking the rules, mainly R3: non-fingertip parts touch the floor in 90–100% of episodes at 0.6–1.0 N. In training the guard would end those episodes; eval measures them instead. Walk2D keeps its gait but falls 20–65% at 0.8–1.2 N. PPO has not been trained with pushes yet (stage 3).
+  - So "fall rate" alone overstates PPO under pushes; report it together with `walk_rules_ok` / `r3_ok`.
 - [ ] Conditions: nominal; friction OOD; push magnitude sweeps.
 - [ ] Controllers: classical stand/walk (2D and/or 3D as agreed) + pure RL + tactile RL.
 - [ ] 50–100 episodes per controller per condition; fixed eval seeds.
