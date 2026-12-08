@@ -40,27 +40,48 @@ def main():
     ap.add_argument("--render", default=None, help="save a frame from rgb_array rendering")
     args = ap.parse_args()
 
-    for env_id in ["WalkingHand-v1", "WalkingHandTactile-v1", "WalkingHand-v2"]:
+    for env_id in [
+        "WalkingHand-v3",
+        "WalkingHandTactile-v3",
+        "WalkingHand-v4",
+        "WalkingHand-v1",  # alias of v3
+        "WalkingHand-v2",  # alias of v4
+    ]:
         env = gym.make(env_id)
         check_env(env.unwrapped, skip_render_check=True)
         print(f"{env_id}: check_env passed, obs {env.observation_space.shape}, act {env.action_space.shape}")
         env.close()
 
-    # v2 defaults to unlocked spatial; spot-check free as well.
-    e = gym.make("WalkingHand-v2")
+    # v4 defaults to unlocked spatial; spot-check free as well.
+    e = gym.make("WalkingHand-v4")
     obs, info = e.reset(seed=0)
     assert info["base_mode"] == "spatial", info["base_mode"]
-    print(f"WalkingHand-v2 default spatial: obs {obs.shape}, upright={info['upright']:.3f}")
+    print(f"WalkingHand-v4 default spatial: obs {obs.shape}, upright={info['upright']:.3f}")
     e.close()
     for mode in ["spatial", "free"]:
-        e = gym.make("WalkingHand-v2", base_mode=mode)
+        e = gym.make("WalkingHand-v4", base_mode=mode)
         obs, info = e.reset(seed=0)
         assert info["base_mode"] == mode, (info["base_mode"], mode)
-        print(f"WalkingHand-v2 base_mode={mode}: obs {obs.shape}, upright={info['upright']:.3f}")
+        print(f"WalkingHand-v4 base_mode={mode}: obs {obs.shape}, upright={info['upright']:.3f}")
+        e.close()
+
+    # Base rotation hinges must have no joint range (no limit-torque support).
+    for env_id, joints in [
+        ("WalkingHand-v3", ("root_pitch",)),
+        ("WalkingHand-v4", ("root_pitch", "root_roll", "root_yaw")),
+    ]:
+        e = gym.make(env_id)
+        m = e.unwrapped.model
+        for name in joints:
+            j = m.joint(name)
+            limited = bool(m.jnt_limited[j.id])
+            print(f"{env_id} {name}: limited={limited} range={m.jnt_range[j.id]}")
+            if limited:
+                raise SystemExit(f"{name} still has a joint limit; remove range= from MJCF")
         e.close()
 
     # Identical physics across the two variants.
-    a, b = gym.make("WalkingHand-v1"), gym.make("WalkingHandTactile-v1")
+    a, b = gym.make("WalkingHand-v3"), gym.make("WalkingHandTactile-v3")
     oa, _ = a.reset(seed=3)
     ob, _ = b.reset(seed=3)
     rng = np.random.default_rng(0)
@@ -71,8 +92,9 @@ def main():
     same = np.allclose(oa, ob[: len(oa)]) and np.isclose(ra, rb)
     print(f"same seed + actions -> identical physics: {same}; tactile extra obs = {ob[len(oa):].round(3)}")
 
-    env = gym.make("WalkingHandTactile-v1")
-    hold = lambda obs: obs[-N_ACT:]  # previous action = keep the current targets
+    # Hold must use prev_action from the env (tactile obs end with touch, not action).
+    env = gym.make("WalkingHand-v3")
+    hold = lambda obs: env.unwrapped.prev_action.copy()
     rng = np.random.default_rng(1)
     rand = lambda obs: rng.uniform(-1, 1, N_ACT)
     for name, pol in [("hold stand pose", hold), ("random", rand)]:
@@ -105,7 +127,7 @@ def main():
         if not ok:
             raise SystemExit("floor friction does not control contact µ; set floor geom priority=1")
 
-    pushed = gym.make("WalkingHand-v1", push_force_range=(0.5, 1.0), push_interval_range=(0.2, 0.4))
+    pushed = gym.make("WalkingHand-v3", push_force_range=(0.5, 1.0), push_interval_range=(0.2, 0.4))
     pushed.reset(seed=0)
     n_push = sum(pushed.step(np.zeros(N_ACT))[4]["pushing"] for _ in range(50))
     print(f"push test: pushing on {n_push}/50 steps")
@@ -113,7 +135,7 @@ def main():
     if args.render:
         from render import write_png  # scripts/render.py
 
-        r = gym.make("WalkingHand-v1", render_mode="rgb_array")
+        r = gym.make("WalkingHand-v3", render_mode="rgb_array")
         r.reset(seed=0)
         write_png(args.render, r.render())
         print(f"wrote {args.render}")

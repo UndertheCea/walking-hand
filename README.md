@@ -4,7 +4,7 @@ Make a five-finger robotic hand walk in MuJoCo. Classical stand/walk baselines a
 
 ## Controllers (classical baseline — ready)
 
-| | Planar / locked (`WalkingHand-v1`) | Spatial / unlocked (`WalkingHand-v2`) |
+| | Planar / locked (`WalkingHand-v3`, v1 alias) | Spatial / unlocked (`WalkingHand-v4`, v2 alias) |
 | --- | --- | --- |
 | Stand | `Stand2DController` — lean / gyro PD | `Stand3DController` — lean + CoM / Jacobian / height |
 | Walk | `Walk2DController` — elevated tip IK | `Walk3DController` — force-MPC + Bézier tripod |
@@ -38,8 +38,8 @@ python scripts/diagnose_walk.py --dim 3 --seconds 20 --out runs/diag_3d
 
 Classical baselines are stable enough to compare against. Suggested next work:
 
-1. **Pure PPO** on `WalkingHand-v2` (spatial) and/or `WalkingHand-v1` (planar).
-2. **Tactile PPO** on `WalkingHandTactile-v2` / `v1` — same policy/actions, + fingertip touch in obs.
+1. **Pure PPO** on `WalkingHand-v4` (spatial) and/or `WalkingHand-v3` (planar).
+2. **Tactile PPO** on `WalkingHandTactile-v4` / `v3` — same policy/actions, + fingertip touch in obs.
 3. Optional **residual PPO** around stand: `scripts/train_residual_ppo.py` (`Stand3DController` + residual).
 
 Shared rules (see `CLAUDE.md`):
@@ -86,10 +86,10 @@ CLAUDE.md                    Contributor / agent workflow
 import gymnasium as gym
 import walking_hand  # registers envs
 
-env = gym.make("WalkingHand-v1")                         # planar, finger_config=2
-env = gym.make("WalkingHand-v2")                         # spatial (default), 3 fingers
-env = gym.make("WalkingHandTactile-v2")                   # + fingertip touch
-env = gym.make("WalkingHand-v2", base_mode="spatial", max_episode_steps=3000)
+env = gym.make("WalkingHand-v3")                         # planar, finger_config=2 (v1 alias)
+env = gym.make("WalkingHand-v4")                         # spatial (default), 3 fingers (v2 alias)
+env = gym.make("WalkingHandTactile-v4")                   # + fingertip touch
+env = gym.make("WalkingHand-v4", base_mode="spatial", max_episode_steps=3000)
 ```
 
 | | |
@@ -121,8 +121,8 @@ docker compose run --rm mujoco python -W ignore scripts/check_env.py
 
 | File | Contents |
 | --- | --- |
-| `thing_hand.xml` | planar base (slide x/z, pitch) |
-| `thing_hand_spatial.xml` | xyz + yaw/pitch/roll |
+| `thing_hand.xml` | planar base (slide x/z, pitch; no pitch range limit) |
+| `thing_hand_spatial.xml` | xyz + yaw/pitch/roll (no base rotation limits) |
 | `thing_hand_free.xml` | freejoint base |
 | `scene*.xml` | floor + hand + `stand` keyframe |
 | `build_hand.py` | regenerates planar XML |
