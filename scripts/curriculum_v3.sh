@@ -6,7 +6,7 @@
 #   ENV     WalkingHand-v3 or WalkingHandTactile-v3
 #   PREFIX  run-name prefix, e.g. pure_v3 -> pure_v3_s0_1stand, pure_v3_s0_2walk10, ...
 #   OUT     parent folder of the run folders (runs/ locally, /data/runs on the cluster)
-#   Set START_AT=<stage> (stand, walk10, walk20, walk30, walk40, walk50, r4, push) to resume after a finished stage.
+#   Set START_AT=<stage> (stand, walk10, walk20, walk30, walk40, walk50, r4, r4b, push) to resume after a finished stage.
 #   Set EVAL_EPISODES (default 20) for the final eval_policy.py run.
 #
 # Stages (settings = configs/ppo_pure_v3.json plus the per-stage overrides below):
@@ -21,7 +21,11 @@
 #   7r4      2M    no pushes, slip_penalty 50 + R4 hinge --slip-excess-penalty 50 (per tip, above 0.8 cm/s):
 #                  the linear slip penalty stopped at ~1.4 cm/s sliding in contact (walk40 = walk50,
 #                  2026-12-09 tact_v3e), R4 limit 1 cm/s; 50 keeps that gait at ~+0.5 per step (100: -0.26)
-#   8push    2M    config + R4 hinge: pushes 0.2-0.8 N, friction 0.3-1.5
+#   8r4b     2M    as 7r4 with --slip-excess-penalty 100: after 7r4 every seed sat near the R4 limit and
+#                  tactile on the fast side of it (median sliding in contact, pure 0.81-0.88 cm/s, tactile
+#                  0.90-1.27; 2026-12-09); at 100 the worst tactile r4 policy still earns +0.42 per step
+#                  (standing ~0). (Runs *_8push = push from 7r4 with hinge 50, the recipe before this stage.)
+#   9push    2M    config + R4 hinge 100: pushes 0.2-0.8 N, friction 0.3-1.5
 #   From walk30 on, R2 (same finger twice) ends the episode (--alternation-guard terminate): with the
 #   2.0 penalty the tactile policy traded alternation for less slip as slip_penalty rose (2026-12-09
 #   tact_v3e: 2-3% same-finger steps at walk10/20, 15% at walk30, 23% at walk40).
@@ -68,10 +72,12 @@ stage walk50 "${base}_6walk50" "${base}_5walk40" --total-steps 1500000 --push-ra
     --alternation-guard terminate
 stage r4     "${base}_7r4"     "${base}_6walk50" --total-steps 2000000 --push-range 0 0 --slip-penalty 50 \
     --alternation-guard terminate --slip-excess-penalty 50
-stage push   "${base}_8push"   "${base}_7r4"     --total-steps 2000000 --alternation-guard terminate \
-    --slip-excess-penalty 50
+stage r4b    "${base}_8r4b"    "${base}_7r4"     --total-steps 2000000 --push-range 0 0 --slip-penalty 50 \
+    --alternation-guard terminate --slip-excess-penalty 100
+stage push   "${base}_9push"   "${base}_8r4b"    --total-steps 2000000 --alternation-guard terminate \
+    --slip-excess-penalty 100
 
 echo "=== final eval $(date +%T)"
-python -u scripts/eval_policy.py --run "$OUT/${base}_8push" --episodes "$EVAL_EPISODES" --fresh ${EVAL_FLAGS[@]+"${EVAL_FLAGS[@]}"} \
-    --conditions nominal friction push --out "$OUT/${base}_8push/eval_full" | tail -n 60
+python -u scripts/eval_policy.py --run "$OUT/${base}_9push" --episodes "$EVAL_EPISODES" --fresh ${EVAL_FLAGS[@]+"${EVAL_FLAGS[@]}"} \
+    --conditions nominal friction push --out "$OUT/${base}_9push/eval_full" | tail -n 60
 echo "=== done $(date +%T)"
