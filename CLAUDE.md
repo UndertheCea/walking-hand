@@ -14,6 +14,20 @@ A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Classi
 - When you finish or change work, update `roadmap.md` in the same branch: tick checkboxes, add tasks, record decisions. Keep entries short and factual.
 - Do not delete other people’s tasks or notes. If something looks wrong, add a note instead.
 
+**How to write in `roadmap.md`** (required; reviewers should ask for a rewrite if an entry breaks these):
+
+- Write for a teammate who missed the meeting. They should understand the entry in one read.
+- Start each update with a **bold dated heading** and one plain-language **Summary** line: what changed and what it means for the reader.
+- Then group bullets under short labels, for example: what changed, problem, fix, results, next.
+- One fact per bullet, at most about 2 lines (~40 words). If it needs more, split it or use sub-bullets.
+- Do not chain facts with semicolons or numbered `(1) ... (2) ...` inside one bullet.
+- Use at most one parenthesis per bullet, and never nest them.
+- Say what something does before naming the code. Write "the training guard ends the episode when..." rather than leading with `BaseLimitGuard`/`guard_end="tilt"`. A code name may follow so it can be found.
+- Put numbers that are compared side by side in a table, not in a sentence.
+- Mark anything unverified as such ("unverified", "estimate").
+- Next steps go in a numbered list, one action per item.
+- Use absolute dates (2026-12-08), never "today" or "yesterday".
+
 ### 2. Never push to `main`
 
 - All work happens on a branch and reaches `main` through a pull request.

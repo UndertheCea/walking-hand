@@ -144,14 +144,36 @@ Decision: _pending (env owner)_
 
 Pure RL on both 2F (`WalkingHand-v1`) and 3F (`WalkingHand-v2`), each compared with the classical baseline on the same env. Tactile RL is not in this branch; it should reuse the frozen config below so the comparison stays fair.
 
-**Update 2026-12-08: rebased onto the base-limit env fix ([ENV] PR #7, `WalkingHand-v3`/`v4`).**
+**Update 2026-12-08: training code now follows the env fix (PR #7, `WalkingHand-v3` / `v4`)**
 
-- What PR #7 changes for the 2F models: (1) no `root_pitch` limit: our policies never used it (`base_limit_frac` 0 in nominal eval), but large pushes (≥ 0.6 N) may have been caught by it; (2) the planar stand keyframe is now the pose `stand_test_v1_residual` learned. The ring entries of the new keyframe do not matter in 2F (the env locks the ring to its curl pose every step); v4's finger pose is unchanged.
-- Problem found: `ResidualAction` used the reset pose as its base, so on v3 every planar model would add its learned stand correction twice (middle MCP +0.10 rad = 35% of the residual range, index MCP +0.05 rad = 17%).
-- Fix (training side, no env change): `--residual-base v1_stand` pins the base to the pre-v3 planar keyframe (`rl_common.V1_STAND_CTRL`); checked: identical to the old v1 base (max diff 0.0). Saved runs without a `residual_base` key are read as `v1_stand` (planar) / `reset` (spatial) by `eval_policy.py` and `--init-from`. `configs/ppo_pure_v3.json` uses `v1_stand`; `ppo_pure_v4.json` uses `reset`.
-- `BaseLimitGuard` now also ends the episode when `|root_pitch|` ≥ 1.2 or `|root_roll|` ≥ 0.8 (the old ranges; `guard_end="tilt"`), so the training signal on v3/v4 matches the base-limit termination on v1/v2.
-- Env ids: configs renamed `ppo_pure_v1/v2.json` → `ppo_pure_v3/v4.json`; defaults in `train_ppo.py`, `eval_policy.py`, `run_matrix.py` moved to v3/v4; preflight FAILs on the `v0`/`v1`/`v2` aliases so new runs are never confused with the old v1/v2 results. `--init-from` accepts a v1 run on v3 (same env family) and refuses a different residual base.
-- Next: models are not in this checkout (`runs/` empty); copy them back, eval `walk_v1_push` on v3 with the pinned base, then fine-tune on v3 with `--init-from`. Results below stay labelled as old v1 (with limit).
+Summary: the training scripts now use v3/v4. The old v1 models should still work on v3, but nobody has checked yet. All results further down are still from v1 (pitch limit present).
+
+What PR #7 changed for our 2F models:
+
+- The `root_pitch` limit is gone. Our policies did not lean on it in normal walking (`base_limit_frac` 0).
+- The limit may have caught the hand under large pushes (≥ 0.6 N). Push results may get worse on v3.
+- The planar stand pose is now the pose that `stand_test_v1_residual` learned.
+
+Problem this caused, and the fix:
+
+- Problem: residual actions are added on top of the reset pose. On v3 the reset pose already contains the learned stand correction, so old models would apply it twice.
+- Size of the error: middle MCP +0.10 rad (35% of the residual range), index MCP +0.05 rad (17%).
+- Fix: new option `--residual-base`. With `v1_stand`, the residual is added to the old v1 stand pose, as before. Checked: identical to the old v1 base.
+- Defaults: planar runs use `v1_stand`, spatial runs use `reset`. This also applies to old runs that do not record the option.
+
+Other changes in the training code:
+
+- Tilt check: the training guard ends an episode when `|root_pitch|` ≥ 1.2 or `|root_roll|` ≥ 0.8. These are the old joint limits, so training on v3/v4 ends episodes in the same places as v1/v2.
+- Configs renamed: `ppo_pure_v1.json` → `ppo_pure_v3.json` and `ppo_pure_v2.json` → `ppo_pure_v4.json`.
+- Script defaults (`train_ppo.py`, `eval_policy.py`, `run_matrix.py`) now use v3/v4.
+- Preflight refuses the old ids `v0`, `v1` and `v2`, so new results cannot be mixed up with old ones.
+- `--init-from` can start a v3 run from a v1 model. It refuses a model with a different residual base.
+
+Next:
+
+1. Copy the saved models back into `runs/` (they are not in git).
+2. Evaluate `walk_v1_push` on v3.
+3. Fine-tune on v3 with `--init-from`.
 
 **Status at end of 2026-12-07** (provisional: main @ `a43b3f0`, pitch limit still in the env, enforced away by the training guard):
 
