@@ -55,6 +55,21 @@ pip install stable-baselines3
 python scripts/train_residual_ppo.py --base-mode spatial --timesteps 100000 --out runs/residual_ppo
 ```
 
+### PPO training in Docker
+
+The image only has the env libraries (`requirements.txt`); install the training libraries in each new container. On Linux this installs CPU-only torch: the default PyPI (CUDA) build segfaults in Docker on Apple-silicon Macs, and the container has no GPU anyway.
+
+```bash
+docker compose run --rm -e MUJOCO_GL=osmesa mujoco bash
+pip install -r requirements-train.txt          # ~1 min; once per container
+python scripts/train_ppo.py --config configs/ppo_pure_v3.json --name my_run
+python scripts/eval_policy.py --run runs/my_run
+```
+
+`runs/` is inside the mounted repo, so models and logs stay on the host after the container exits.
+
+**macOS notes.** If `docker` is not found, Docker Desktop's CLI is in `~/.docker/bin` (add it to `PATH`, or enable it under Docker Desktop → Settings → Advanced). `docker compose up` (the viewer) needs WSLg/X11 and does not work on macOS; for a live viewer run MuJoCo natively with `mjpython`, e.g. `mjpython scripts/view.py models/thing_hand/scene.xml`.
+
 ## Repository layout
 
 ```

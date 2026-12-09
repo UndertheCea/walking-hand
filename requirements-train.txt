@@ -2,6 +2,15 @@
 # Kept separate from requirements.txt on purpose: requirements.txt is an env file
 # (see CLAUDE.md), and these libraries do not change the simulation.
 # Install with: pip install -r requirements.txt -r requirements-train.txt
+
+# Linux (the Docker image): CPU-only torch. PyPI's default Linux torch is the CUDA build, which
+# segfaults on aarch64 (Docker on Apple-silicon Macs, 2026-12-09: torch 2.15.0+cu132 crashes while
+# SB3 builds the Adam optimizer) and is ~3 GB on x86. The container has no GPU, and PPO on this
+# small MLP runs on CPU anyway. To move torch forward, change the version here.
+# macOS and Windows outside Docker get the normal PyPI torch (CPU there by default).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu ; sys_platform == "linux"
+
 stable-baselines3>=2.4,<3
 tensorboard
 matplotlib
