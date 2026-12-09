@@ -33,6 +33,14 @@ stage() {  # stage <key> <name> <prev-name or -> <train_ppo.py flags...>
     local key=$1 name=$2 prev=$3; shift 3
     [[ $key == "$START_AT" ]] && started=1
     if [[ $started == 0 ]]; then echo "skip $name (START_AT=$START_AT)"; return; fi
+    # Resumable (cluster pods can be evicted): a finished stage is kept, a half-finished one is moved aside.
+    if [[ -f $OUT/$name/final_model.zip && -f $OUT/$name/eval_nominal/summary.csv ]]; then
+        echo "skip $name (already done)"; return
+    fi
+    if [[ -e $OUT/$name ]]; then
+        local aside="$OUT/${name}_unfinished_$(date +%Y%m%d-%H%M%S)"
+        echo "moving unfinished $OUT/$name to $aside"; mv "$OUT/$name" "$aside"
+    fi
     local init=()
     [[ $prev != - ]] && init=(--init-from "$OUT/$prev")
     echo "=== $name  $(date +%T)"
