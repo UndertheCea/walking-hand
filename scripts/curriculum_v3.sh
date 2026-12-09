@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Stand -> walk -> push curriculum on the planar v3 env, the recipe that produced walk_v1_push
+# (2026-12-07), rerun from scratch on v3. Pure and tactile RL run this same file and differ only in ENV.
+#
+# Usage: scripts/curriculum_v3.sh ENV PREFIX SEED OUT [extra train_ppo.py flags...]
+#   ENV     WalkingHand-v3 or WalkingHandTactile-v3
+#   PREFIX  run-name prefix, e.g. pure_v3 -> pure_v3_s0_1stand, pure_v3_s0_2walk10, ...
+#   OUT     parent folder of the run folders (runs/ locally, /data/runs on the cluster)
+#   Set START_AT=<stage> (stand, walk10, walk30, walk50, push) to resume after a finished stage.
+#   Set EVAL_EPISODES (default 20) for the final eval_policy.py run.
+#
+# Stages (settings = configs/ppo_pure_v3.json plus the per-stage overrides below):
+#   1stand   0.5M  forward_reward_weight=0, no pushes           (learn to stand on the fingertips)
+#   2walk10  2M    no pushes, slip_penalty 10                   (alternating steps)
+#   3walk30  2M    no pushes, slip_penalty 30                   (less sliding)
+#   4walk50  2M    no pushes, slip_penalty 50 (= config)        (R4 under 1 cm/s)
+#   5push    2M    config as is: pushes 0.2-0.8 N, friction 0.3-1.5
+set -euo pipefail
+ENV=$1; PREFIX=$2; SEED=$3; OUT=$4; shift 4
+EXTRA=("$@")
+CFG=configs/ppo_pure_v3.json
+EVAL_EPISODES=${EVAL_EPISODES:-20}
+EVAL_FLAGS=(${EVAL_FLAGS:-})  # e.g. "--max-episode-steps 100" for a smoke test
+START_AT=${START_AT:-stand}
+base="${PREFIX}_s${SEED}"
+
+started=0
+stage() {  # stage <key> <name> <prev-name or -> <train_ppo.py flags...>
+    local key=$1 name=$2 prev=$3; shift 3
+    [[ $key == "$START_AT" ]] && started=1
+    if [[ $started == 0 ]]; then echo "skip $name (START_AT=$START_AT)"; return; fi
+    local init=()
+    [[ $prev != - ]] && init=(--init-from "$OUT/$prev")
+    echo "=== $name  $(date +%T)"
+    python -u scripts/train_ppo.py --config "$CFG" --env "$ENV" --seed "$SEED" --out "$OUT" --name "$name" \
+        ${init[@]+"${init[@]}"} "$@" ${EXTRA[@]+"${EXTRA[@]}"}
+    python -u scripts/eval_policy.py --run "$OUT/$name" --conditions nominal --episodes 5 --fresh ${EVAL_FLAGS[@]+"${EVAL_FLAGS[@]}"} \
+        --out "$OUT/$name/eval_nominal" | tail -n 25
+}
+
+stage stand  "${base}_1stand"  -        --total-steps 500000  --push-range 0 0 --env-kwarg forward_reward_weight=0
+stage walk10 "${base}_2walk10" "${base}_1stand"  --total-steps 2000000 --push-range 0 0 --slip-penalty 10
+stage walk30 "${base}_3walk30" "${base}_2walk10" --total-steps 2000000 --push-range 0 0 --slip-penalty 30
+stage walk50 "${base}_4walk50" "${base}_3walk30" --total-steps 2000000 --push-range 0 0 --slip-penalty 50
+stage push   "${base}_5push"   "${base}_4walk50" --total-steps 2000000
+
+echo "=== final eval $(date +%T)"
+python -u scripts/eval_policy.py --run "$OUT/${base}_5push" --episodes "$EVAL_EPISODES" --fresh ${EVAL_FLAGS[@]+"${EVAL_FLAGS[@]}"} \
+    --conditions nominal friction push --out "$OUT/${base}_5push/eval_full" | tail -n 60
+echo "=== done $(date +%T)"

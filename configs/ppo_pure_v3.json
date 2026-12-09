@@ -1,6 +1,6 @@
 {
   "env": "WalkingHand-v3",
-  "_status": "DRAFT 2026-12-08: stand -> walk -> push curriculum on v3 (renamed from ppo_pure_v1.json; v1 runs were on the pre-fix env with base limits); freeze after the v3 walking run (any later change = new file name)",
+  "_status": "DRAFT 2026-12-09: stand -> walk -> push curriculum on v3 retrained from scratch (scripts/curriculum_v3.sh); pure and tactile RL use this file unchanged except --env",
   "_comment": "Read by scripts/train_ppo.py --config. Keys are train_ppo.py option names. Tactile RL must reuse this file unchanged except --env.",
   "total_steps": 5000000,
   "n_envs": 8,
@@ -24,7 +24,7 @@
   "slip_penalty": 50.0,
   "recontact_penalty": 0.5,
   "residual_scale": 0.3,
-  "residual_base": "v1_stand",
+  "residual_base": "reset",
   "lr": 0.0003,
   "n_steps": 1024,
   "batch_size": 4096,
@@ -49,5 +49,5 @@
   "_why_residual": "policy outputs a correction around the stand pose (ResidualAction); zero output holds the pose",
   "_why_reward": "alive_bonus 1.0 and forward_speed_cap 0.05 m/s: at the cap forward reward = 20 x 0.05 = 1.0 per step, no more than staying alive, so lunging/sprinting never beats walking (2026-12-07 lunge run)",
   "_why_r4_r5": "R4 slip_penalty 50 x sliding speed (m/s); history: 10 -> 30 (2026-12-07: at 10 the alternating policy still slid ~60% of its distance) -> 50 (2026-12-07: at 30 R4 sat at the 1 cm/s limit, 0.84-1.11 cm/s); R5 recontact_penalty 0.5 per tap; overspeed penalty makes speed above the cap a net loss (2026-12-07 skating run)",
-  "_why_residual_base": "v1_stand: the planar stand pose before the v3 env change (rl_common.V1_STAND_CTRL); every planar model so far (stand_test_v1_residual -> walk_v1_push) was trained around it, so --init-from those runs keeps the action meaning. The v3 keyframe is the pose that policy learned, so 'reset' would add its correction twice."
+  "_why_residual_base": "reset: the v3 keyframe is the fingertip-balance pose, and holding it (zero residual) stands 60 s on v3; v1_stand (pre-v3 keyframe) tips over after 9 s on v3 (guard_end tilt). v1_stand was only kept to continue the pre-v3 models, which are lost (2026-12-09)."
 }
