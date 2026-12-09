@@ -10,7 +10,7 @@
 #   Set EVAL_EPISODES (default 20) for the final eval_policy.py run.
 #
 # Stages (settings = configs/ppo_pure_v3.json plus the per-stage overrides below):
-#   1stand   0.5M  forward_reward_weight=0, no pushes, no R4/R5 or stall penalties (learn to stand on the
+#   1stand   0.5M  forward_reward_weight=0, alive_bonus=1, no pushes, no R4/R5 or stall penalties (learn to stand on the
 #                  fingertips; with slip_penalty 50 exploration noise makes every step cost ~ -1.8, so PPO
 #                  learns to end episodes at once: 2026-12-09 run pure_v3_s0_1stand, 2.2-step episodes)
 #   2walk10  2M    no pushes, slip_penalty 10                   (alternating steps)
@@ -51,7 +51,7 @@ stage() {  # stage <key> <name> <prev-name or -> <train_ppo.py flags...>
 }
 
 stage stand  "${base}_1stand"  -        --total-steps 500000  --push-range 0 0 --env-kwarg forward_reward_weight=0 \
-    --slip-penalty 0 --recontact-penalty 0 --overspeed cap --stall-penalty 0
+    --env-kwarg alive_bonus=1.0 --slip-penalty 0 --recontact-penalty 0 --overspeed cap --stall-penalty 0
 stage walk10 "${base}_2walk10" "${base}_1stand"  --total-steps 2000000 --push-range 0 0 --slip-penalty 10
 stage walk20 "${base}_3walk20" "${base}_2walk10" --total-steps 1500000 --push-range 0 0 --slip-penalty 20
 stage walk30 "${base}_4walk30" "${base}_3walk20" --total-steps 1500000 --push-range 0 0 --slip-penalty 30
