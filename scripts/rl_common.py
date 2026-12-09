@@ -286,6 +286,9 @@ def _guard_class():
             also subtracts the excess once more, so speed above the cap is a net loss.
         slip_penalty: R4, reward -= slip_penalty x (sum of fingertip sliding speeds, m/s) per step.
         recontact_penalty: R5, reward -= recontact_penalty per short re-contact.
+        slip_excess_penalty / slip_excess_threshold (m/s): R4 hinge, reward -= slip_excess_penalty x
+            sum over tips of max(0, sliding speed - threshold) per step, on top of slip_penalty. The
+            linear slip_penalty stopped reducing in-contact sliding at ~1.4 cm/s (R4 limit 1 cm/s).
         stall_penalty / stall_speed (m/s) / stall_window (control steps): after the first stall_window
             steps of an episode, reward -= stall_penalty whenever the mean forward speed over the last
             stall_window steps is below stall_speed. With stall_penalty = alive_bonus, standing still
@@ -301,7 +304,7 @@ def _guard_class():
         def __init__(self, env, mode="terminate", penalty=1.0, palm_drag=True, flight="terminate",
                      nontip="terminate", alternation="penalty", alternation_penalty=1.0, forward_speed_cap=0.0,
                      overspeed="cap", slip_penalty=0.0, recontact_penalty=0.0, stall_penalty=0.0,
-                     stall_speed=0.01, stall_window=50):
+                     stall_speed=0.01, stall_window=50, slip_excess_penalty=0.0, slip_excess_threshold=0.008):
             super().__init__(env)
             for name, val, ok in (("mode", mode, ("terminate", "penalty", "off")),
                                   ("flight", flight, ("terminate", "off")), ("nontip", nontip, ("terminate", "off")),
@@ -318,6 +321,8 @@ def _guard_class():
             self.slip_penalty, self.recontact_penalty = float(slip_penalty), float(recontact_penalty)
             self.stall_penalty, self.stall_speed = float(stall_penalty), float(stall_speed)
             self.stall_window = int(stall_window)
+            self.slip_excess_penalty = float(slip_excess_penalty)
+            self.slip_excess_threshold = float(slip_excess_threshold)
             self.vx_hist = []
             self.joint_ids = base_joint_ids(env.unwrapped)
             self.tilt_adrs = base_tilt_adrs(env.unwrapped)  # v3/v4: no base limits, so check the angle
@@ -362,6 +367,10 @@ def _guard_class():
             info["gait_short_recontacts"] = g["short_recontacts"]
             reward -= self.slip_penalty * info["gait_slip_speed"]                 # R4 (m/s summed over tips)
             reward -= self.recontact_penalty * g["short_recontacts"]               # R5
+            if self.slip_excess_penalty > 0:                                       # R4 hinge: slip above the limit
+                excess = sum(max(0.0, v - self.slip_excess_threshold) for v in g["slip_speed"])
+                info["gait_slip_excess"] = excess
+                reward -= self.slip_excess_penalty * excess
             info["stalled"] = False
             if self.stall_penalty > 0:                                             # no standing still
                 self.vx_hist.append(vx)

@@ -88,6 +88,9 @@ def build_parser():
                    help="walking rule R4: reward -= this x summed fingertip sliding speed (m/s) per step")
     g.add_argument("--recontact-penalty", type=float, default=0.0,
                    help="walking rule R5: reward -= this per fingertip re-contact after < 0.06 s off the floor")
+    g.add_argument("--slip-excess-penalty", type=float, default=0.0,
+                   help="R4 hinge: reward -= this x sum over tips of max(0, sliding speed - --slip-excess-threshold)")
+    g.add_argument("--slip-excess-threshold", type=float, default=0.008, help="m/s, see --slip-excess-penalty")
     g.add_argument("--stall-penalty", type=float, default=0.0,
                    help="reward -= this per step while the mean forward speed over the last --stall-window steps is"
                         " below --stall-speed (after the first window); = alive_bonus makes standing still earn nothing")
@@ -236,7 +239,8 @@ def main():
                         alternation_penalty=args.alternation_penalty, forward_speed_cap=args.forward_speed_cap,
                         overspeed=args.overspeed, slip_penalty=args.slip_penalty,
                         recontact_penalty=args.recontact_penalty, stall_penalty=args.stall_penalty,
-                        stall_speed=args.stall_speed, stall_window=args.stall_window)
+                        stall_speed=args.stall_speed, stall_window=args.stall_window,
+                        slip_excess_penalty=args.slip_excess_penalty, slip_excess_threshold=args.slip_excess_threshold)
     guarded = GuardedEnv(args.env, residual_scale=args.residual_scale, residual_base=args.residual_base,
                          **guard_kwargs)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
