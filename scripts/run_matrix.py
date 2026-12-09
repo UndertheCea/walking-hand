@@ -2,16 +2,16 @@
 
 Examples (run from the repo root):
 
-    # full comparison on v2: 2 policies x 3 seeds, same budget and randomization
-    python scripts/run_matrix.py --tag cmp1 --version v2 --seeds 0 1 2 --total-steps 5000000 \
+    # full comparison on v4: 2 policies x 3 seeds, same budget and randomization
+    python scripts/run_matrix.py --tag cmp1 --version v4 --seeds 0 1 2 --total-steps 5000000 \
         -- --friction-range 0.3 1.5 --push-range 0.2 0.8
 
     # tiny end-to-end check of the whole pipeline (a few minutes)
-    python scripts/run_matrix.py --tag smoke --version v1 --seeds 0 --total-steps 20000 \
+    python scripts/run_matrix.py --tag smoke --version v3 --seeds 0 --total-steps 20000 \
         --eval-episodes 3 -- --n-envs 2 --eval-every 0 --checkpoint-every 0
 
     # only (re)evaluate and compare runs that already exist, and include other controllers
-    python scripts/run_matrix.py --tag cmp1 --skip-train --extra runs/eval_walk3d_WalkingHand-v2
+    python scripts/run_matrix.py --tag cmp1 --skip-train --extra runs/eval_walk3d_WalkingHand-v4
 
 Everything after "--" is passed unchanged to train_ppo.py for BOTH policies.
 That is the point of this script: the two policies can only differ in --env.
@@ -120,7 +120,7 @@ def main():
         argv, train_extra = argv[:i], argv[i + 1:]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tag", required=True, help="name of this comparison (folder runs/matrix_<tag>)")
-    ap.add_argument("--version", default="v2", help="env version suffix: WalkingHand-<v> and WalkingHandTactile-<v>")
+    ap.add_argument("--version", default="v4", help="env version suffix: WalkingHand-<v> and WalkingHandTactile-<v>")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     ap.add_argument("--policies", choices=["pure", "tactile", "both"], default="both",
                     help="which policies to train/evaluate (pure = WalkingHand-<v>, tactile = WalkingHandTactile-<v>)")

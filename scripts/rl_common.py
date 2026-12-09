@@ -135,7 +135,7 @@ class PPOPolicy:
     """Wrap a saved SB3 PPO model (plus its VecNormalize obs statistics) as a controller."""
 
     def __init__(self, model_path: Path, vecnorm_path: Path | None, deterministic: bool = True,
-                 residual_scale: float = 0.0):
+                 residual_scale: float = 0.0, residual_base: str = "reset"):
         import pickle
 
         from stable_baselines3 import PPO
@@ -143,6 +143,7 @@ class PPOPolicy:
         self.model = PPO.load(str(model_path), device="cpu")
         self.deterministic = deterministic
         self.residual_scale = float(residual_scale)  # policy trained with ResidualAction: same mapping here
+        self.residual_base = residual_base           # see run_residual_base()
         self.base_action = None
         self.obs_rms, self.clip_obs, self.epsilon = None, 10.0, 1e-8
         if vecnorm_path is not None:
@@ -155,7 +156,8 @@ class PPOPolicy:
                 self.epsilon = vn.epsilon
 
     def reset(self, env):
-        self.base_action = env.unwrapped.prev_action.copy()
+        fixed = residual_base_action(env, self.residual_base) if self.residual_scale > 0 else None
+        self.base_action = env.unwrapped.prev_action.copy() if fixed is None else fixed
 
     def act(self, obs, env=None):
         import numpy as np
@@ -218,6 +220,29 @@ def base_joint_ids(u):
             if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j) >= 0 and m.jnt_limited[m.joint(j).id]}
 
 
+# Tilt (rad) at which the guard treats the hand as fallen: the old base joint ranges (v1/v2), so the
+# training signal on v3/v4 (no base limits) matches the base-limit termination on v1/v2. No yaw:
+# turning is not a fall.
+BASE_TILT_LIMITS = {"root_pitch": 1.2, "root_roll": 0.8}
+
+
+def base_tilt_adrs(u):
+    """{joint name: (qpos address, tilt limit)} for base hinges that have no range limit."""
+    import mujoco
+
+    m = u.model
+    out = {}
+    for j, lim in BASE_TILT_LIMITS.items():
+        if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j) >= 0 and not m.jnt_limited[m.joint(j).id]:
+            out[j] = (int(m.jnt_qposadr[m.joint(j).id]), lim)
+    return out
+
+
+def base_tilted(u, adrs):
+    """True when any base hinge in adrs is at or past its tilt limit."""
+    return any(abs(float(u.data.qpos[a])) >= lim for a, lim in adrs.values())
+
+
 class GuardedEnv:
     """Env factory for SB3's make_vec_env(env_id=GuardedEnv(...)): gym.make + BaseLimitGuard.
 
@@ -228,14 +253,16 @@ class GuardedEnv:
     pickles into SubprocVecEnv workers.
     """
 
-    def __init__(self, env_id, residual_scale=0.0, **guard_kwargs):
+    def __init__(self, env_id, residual_scale=0.0, residual_base="reset", **guard_kwargs):
         self.env_id, self.residual_scale, self.guard_kwargs = env_id, float(residual_scale), guard_kwargs
+        self.residual_base = residual_base
 
     def __call__(self, **env_kwargs):
         env = make_env(self.env_id, {k: v for k, v in env_kwargs.items() if k != "max_episode_steps"},
                        max_episode_steps=env_kwargs.get("max_episode_steps"))
         if self.residual_scale > 0:
-            env = ResidualAction(env, self.residual_scale)  # inside the guard, which sees the real env step
+            # inside the guard, which sees the real env step
+            env = ResidualAction(env, self.residual_scale, self.residual_base)
         return BaseLimitGuard(env, **self.guard_kwargs)
 
 
@@ -247,7 +274,9 @@ def _guard_class():
 
         mode="terminate": the episode ends (terminated=True) the first step a base rotation joint
             (root_pitch / root_roll / root_yaw) presses on its range limit, so leaning on the limit
-            can never pay. "penalty": reward -= penalty per step on the limit instead. "off": no rule.
+            can never pay, or (v3/v4, no base limits) the base tilts past BASE_TILT_LIMITS, the old
+            ranges. "penalty": reward -= penalty per step on the limit / past the tilt instead.
+            "off": no rule.
         palm_drag=True: also end the episode when the env reports palm_dragging (same failure
             definition as scripts/run_3d.py).
         flight / nontip ("terminate" | "off"): R1 / R3 of GaitTracker end the episode.
@@ -257,8 +286,9 @@ def _guard_class():
             also subtracts the excess once more, so speed above the cap is a net loss.
         slip_penalty: R4, reward -= slip_penalty x (sum of fingertip sliding speeds, m/s) per step.
         recontact_penalty: R5, reward -= recontact_penalty per short re-contact.
-        Adds info["base_limit"] (bool), info["base_limit_torque"] (N*m), gait fields and
-        info["guard_end"] (None, "base_limit", "palm_drag", "flight", "non_tip" or "alternation").
+        Adds info["base_limit"] (bool), info["base_limit_torque"] (N*m), info["base_tilt"] (bool),
+        gait fields and info["guard_end"] (None, "base_limit", "tilt", "palm_drag", "flight",
+        "non_tip" or "alternation").
         Evaluation does NOT use this wrapper; it measures the same rules as metrics instead.
         """
 
@@ -280,6 +310,7 @@ def _guard_class():
             self.overspeed = overspeed
             self.slip_penalty, self.recontact_penalty = float(slip_penalty), float(recontact_penalty)
             self.joint_ids = base_joint_ids(env.unwrapped)
+            self.tilt_adrs = base_tilt_adrs(env.unwrapped)  # v3/v4: no base limits, so check the angle
             self.gait = GaitTracker(env.unwrapped)
 
         def reset(self, **kwargs):
@@ -301,11 +332,13 @@ def _guard_class():
             on_limit = bool(lim)
             info["base_limit"] = on_limit
             info["base_limit_torque"] = float(sum(abs(t) for t in lim.values()))
+            tilted = base_tilted(self.env.unwrapped, self.tilt_adrs)
+            info["base_tilt"] = tilted
             info["guard_end"] = None
-            if self.mode != "off" and on_limit:
+            if self.mode != "off" and (on_limit or tilted):
                 if self.mode == "terminate":
                     terminated = True
-                    info["guard_end"] = "base_limit"
+                    info["guard_end"] = "base_limit" if on_limit else "tilt"
                 else:
                     reward -= self.penalty
             if self.mode != "off" and self.palm_drag and info.get("palm_dragging", 0) and not terminated:
@@ -340,6 +373,57 @@ def BaseLimitGuard(env, **kw):  # noqa: N802  (class built lazily so importing r
 
 
 # --------------------------------------------------------------------------- residual actions
+# Joint targets (rad) of the planar stand keyframe before the 2026-12-07 env change ([ENV] PR #7:
+# WalkingHand-v3 moved the keyframe to the pose stand_test_v1_residual had learned). Every planar
+# residual run before that was trained around this base, so pinning it keeps a trained policy's
+# action meaning unchanged on v3. Order: index, middle, ring x (abd, mcp, pip); the ring entries do
+# not matter in 2F (the env locks the ring to its curl pose every step).
+V1_STAND_CTRL = (-0.0727, 0.7260, 0.0632, -0.1129, 0.9953, 0.1237, -0.1500, 0.9500, 0.1000)
+RESIDUAL_BASES = ("reset", "v1_stand")
+
+
+def residual_base_action(env, spec):
+    """Residual base in env action units ([-1, 1]) for spec, or None for "reset" (use the reset pose)."""
+    import numpy as np
+
+    if spec in (None, "reset"):
+        return None
+    if spec != "v1_stand":
+        raise ValueError(f"unknown residual base {spec!r}; expected one of {RESIDUAL_BASES}")
+    u = env.unwrapped
+    if u.base_mode != "planar":
+        raise ValueError("residual base v1_stand is the planar stand pose; use 'reset' for spatial/free bases")
+    ctrl = np.clip(np.asarray(V1_STAND_CTRL, dtype=float), u.ctrl_lo, u.ctrl_hi)
+    for i, val in u._lock_targets().items():  # same locks the env applies at reset
+        ctrl[i] = val
+    return 2.0 * (ctrl - u.ctrl_lo) / (u.ctrl_hi - u.ctrl_lo) - 1.0
+
+
+def run_residual_base(cfg):
+    """Residual base a saved run was trained with.
+
+    Runs from before residual_base existed have no key: they used the reset pose, which on the
+    planar env was the old keyframe, i.e. "v1_stand" when evaluated or continued on v3.
+    """
+    if float(cfg.get("residual_scale", 0.0) or 0.0) <= 0:
+        return "reset"
+    if cfg.get("residual_base"):
+        return cfg["residual_base"]
+    mode = cfg.get("env_kwargs", {}).get("base_mode") or ("planar" if env_family(cfg["env_id"])[1] == 3 else "spatial")
+    return "v1_stand" if mode == "planar" else "reset"
+
+
+# Env ids before [ENV] PR #7 now alias the fixed envs: v0/v1 -> v3 (planar), v2 -> v4 (spatial).
+_ENV_SUCCESSOR = {0: 3, 1: 3, 2: 4}
+
+
+def env_family(env_id):
+    """("WalkingHand", 3) for WalkingHand-v1 / -v3: name and current version, with old ids mapped forward."""
+    name, _, ver = env_id.rpartition("-v")
+    v = int(ver)
+    return name, _ENV_SUCCESSOR.get(v, v)
+
+
 def residual_to_env_action(base, residual, scale):
     """env action = clip(base + scale * clip(residual, -1, 1), -1, 1)."""
     import numpy as np
@@ -363,14 +447,16 @@ def _residual_class():
         config.json. Same idea as scripts/train_residual_ppo.py (residual around Stand3D).
         """
 
-        def __init__(self, env, scale):
+        def __init__(self, env, scale, base="reset"):
             super().__init__(env)
             self.scale = float(scale)
+            self.fixed_base = residual_base_action(env, base)  # None: the reset pose of each episode
             self.base = None
 
         def reset(self, **kwargs):
             out = self.env.reset(**kwargs)
-            self.base = self.env.unwrapped.prev_action.copy()
+            self.base = (self.env.unwrapped.prev_action.copy() if self.fixed_base is None
+                         else self.fixed_base.copy())
             return out
 
         def step(self, action):
@@ -379,8 +465,9 @@ def _residual_class():
     return _ResidualAction
 
 
-def ResidualAction(env, scale):  # noqa: N802
-    return _residual_class()(env, scale)
+def ResidualAction(env, scale, base="reset"):  # noqa: N802
+    """base: "reset" (the env's pose at reset) or "v1_stand" (the pre-v3 planar keyframe, V1_STAND_CTRL)."""
+    return _residual_class()(env, scale, base)
 
 
 # --------------------------------------------------------------------------- walking rules (R1-R3)

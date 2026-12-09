@@ -12,16 +12,16 @@ Examples (run from the repo root):
     python scripts/eval_policy.py --run runs/<name> --conditions nominal --episodes 5 --video 2
 
     # reference controllers (no training needed)
-    python scripts/eval_policy.py --controller hold --env WalkingHand-v1
-    python scripts/eval_policy.py --controller random --env WalkingHand-v1
+    python scripts/eval_policy.py --controller hold --env WalkingHand-v3
+    python scripts/eval_policy.py --controller random --env WalkingHand-v3
 
     # any Python controller: module:factory, factory(env) returns an object with
     # reset(env) and act(obs, env) -> action in [-1, 1]^9 (or is callable as policy(obs))
-    python scripts/eval_policy.py --controller my_module:make_controller --env WalkingHand-v1
+    python scripts/eval_policy.py --controller my_module:make_controller --env WalkingHand-v3
 
     # classical baselines, with the tuned settings from run_2d.py / run_3d.py
-    python scripts/eval_policy.py --controller walk2d --env WalkingHand-v1
-    python scripts/eval_policy.py --controller walk3d --env WalkingHand-v2
+    python scripts/eval_policy.py --controller walk2d --env WalkingHand-v3
+    python scripts/eval_policy.py --controller walk3d --env WalkingHand-v4
     (also stand2d, stand3d)
 
 Conditions (--conditions, default: all three):
@@ -118,7 +118,7 @@ from pathlib import Path
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
 from rl_common import (FLIGHT_TOL, MIN_SWING, REPO_ROOT, GaitTracker, HoldPolicy, PPOPolicy, RandomPolicy,
                        base_joint_ids, base_limit_state, find_model, json_ready, load_json, make_env, provenance,
-                       save_json)
+                       run_residual_base, save_json)
 
 FRICTIONS = [0.1, 0.2, 0.3, 0.5, 0.8, 1.0, 1.5, 2.0]
 PUSHES = [0.2, 0.4, 0.6, 0.8, 1.0, 1.2]
@@ -149,7 +149,8 @@ def build_controller(args):
         if vn_path is None:
             print("WARNING: no vecnormalize.pkl found; running the policy on raw observations.")
         ctrl = PPOPolicy(model_path, vn_path, deterministic=not args.stochastic,
-                         residual_scale=float(cfg.get("residual_scale", 0.0) or 0.0))
+                         residual_scale=float(cfg.get("residual_scale", 0.0) or 0.0),
+                         residual_base=run_residual_base(cfg))
         env_id = args.env or cfg["env_id"]
         if args.env and args.env != cfg["env_id"]:
             print(f"WARNING: evaluating on {args.env} but the policy was trained on {cfg['env_id']}.")
@@ -201,10 +202,10 @@ def _walk3d(env):
 
 # name -> (factory, env the controller was tuned on)
 BASELINES = {
-    "stand2d": (_stand2d, "WalkingHand-v1"),
-    "walk2d": (_walk2d, "WalkingHand-v1"),
-    "stand3d": (_stand3d, "WalkingHand-v2"),
-    "walk3d": (_walk3d, "WalkingHand-v2"),
+    "stand2d": (_stand2d, "WalkingHand-v3"),
+    "walk2d": (_walk2d, "WalkingHand-v3"),
+    "stand3d": (_stand3d, "WalkingHand-v4"),
+    "walk3d": (_walk3d, "WalkingHand-v4"),
 }
 
 

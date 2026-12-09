@@ -3,14 +3,14 @@
 Examples (run from the repo root):
 
     # 2-minute smoke test
-    python scripts/train_ppo.py --env WalkingHand-v0 --total-steps 50000 --n-envs 4
+    python scripts/train_ppo.py --env WalkingHand-v3 --total-steps 50000 --n-envs 4
 
     # a real run: tactile policy, seed 1, friction randomization and pushes
-    python scripts/train_ppo.py --env WalkingHandTactile-v1 --seed 1 --total-steps 5000000 \
+    python scripts/train_ppo.py --env WalkingHandTactile-v3 --seed 1 --total-steps 5000000 \
         --friction-range 0.3 1.5 --push-range 0.2 0.8
 
     # change reward weights (any ThingHandWalkEnv constructor argument works)
-    python scripts/train_ppo.py --env WalkingHand-v1 --env-kwarg alive_bonus=0.2
+    python scripts/train_ppo.py --env WalkingHand-v3 --env-kwarg alive_bonus=0.2
 
 Each run writes runs/<name>/ with:
     config.json          env id, env kwargs, PPO settings, seed, git commit, library versions
@@ -31,8 +31,8 @@ import time
 from pathlib import Path
 
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
-from rl_common import (CONTACT_N, FLIGHT_TOL, MIN_SWING, REPO_ROOT, GuardedEnv, find_model, load_json, parse_kv,
-                       provenance, save_json, to_tuple_ranges)
+from rl_common import (CONTACT_N, FLIGHT_TOL, MIN_SWING, REPO_ROOT, RESIDUAL_BASES, GuardedEnv, env_family,
+                       find_model, load_json, parse_kv, provenance, run_residual_base, save_json, to_tuple_ranges)
 
 # Module level on purpose: Windows worker processes re-import this file (not main()),
 # and they need the env ids registered before gym.make runs inside them.
@@ -41,7 +41,7 @@ import walking_hand  # noqa: F401,E402
 
 def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--env", default="WalkingHand-v0", help="gym id, e.g. WalkingHand-v1 or WalkingHandTactile-v1")
+    ap.add_argument("--env", default="WalkingHand-v3", help="gym id, e.g. WalkingHand-v3 or WalkingHandTactile-v3")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--total-steps", type=int, default=2_000_000, help="environment steps summed over all envs")
     ap.add_argument("--n-envs", type=int, default=8, help="parallel envs (one process each unless --dummy-vec)")
@@ -91,6 +91,10 @@ def build_parser():
     g.add_argument("--residual-scale", type=float, default=0.0,
                    help="> 0: policy acts as a correction around the stand pose, env action ="
                         " clip(stand + scale * policy, -1, 1) (ResidualAction); 0: absolute joint targets")
+    g.add_argument("--residual-base", default="reset", choices=list(RESIDUAL_BASES),
+                   help="stand pose of --residual-scale: reset = the env's pose at reset; v1_stand = the planar"
+                        " keyframe before the v3 env change, which every earlier planar run was trained around"
+                        " (use it to continue or compare with those runs)")
     g.add_argument("--max-episode-steps", type=int, default=None,
                    help="training episode length (default: the env's registered limit, 1000 = 20 s)")
 
@@ -184,6 +188,7 @@ def main():
                 self.buf["palm_height"].append(info.get("palm_height", np.nan))
                 self.buf["upright"].append(info.get("upright", np.nan))
                 self.buf.setdefault("base_limit", []).append(float(info.get("base_limit", False)))
+                self.buf.setdefault("base_tilt", []).append(float(info.get("base_tilt", False)))
                 if info.get("gait_steps"):  # share of steps that repeat the previous finger (R2)
                     self.buf.setdefault("gait_repeat_per_step", []).append(float(info.get("gait_repeat", False)))
                 self.buf.setdefault("gait_steps_per_s", []).append(float(info.get("gait_steps", 0)) * 50.0)
@@ -193,7 +198,7 @@ def main():
                 if done:  # infos of a done step still describe the terminal state (before auto-reset)
                     self.logger.record_mean("walk/episode_distance", x - self.start_x[i])
                     self.logger.record_mean("walk/fell", float(not info.get("TimeLimit.truncated", False)))
-                    for why in ("base_limit", "palm_drag", "flight", "non_tip", "alternation"):
+                    for why in ("base_limit", "tilt", "palm_drag", "flight", "non_tip", "alternation"):
                         self.logger.record_mean(f"guard/end_{why}", float(info.get("guard_end") == why))
                     self.start_x[i] = None
             return True
@@ -225,7 +230,8 @@ def main():
                         alternation_penalty=args.alternation_penalty, forward_speed_cap=args.forward_speed_cap,
                         overspeed=args.overspeed, slip_penalty=args.slip_penalty,
                         recontact_penalty=args.recontact_penalty)
-    guarded = GuardedEnv(args.env, residual_scale=args.residual_scale, **guard_kwargs)
+    guarded = GuardedEnv(args.env, residual_scale=args.residual_scale, residual_base=args.residual_base,
+                         **guard_kwargs)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}
     venv = make_vec_env(guarded, n_envs=args.n_envs, seed=args.seed, vec_env_cls=vec_cls,
                         env_kwargs={**to_tuple_ranges(env_kwargs), **gym_kwargs})
@@ -272,6 +278,7 @@ def main():
         "norm_reward": not args.no_norm_reward,
         "guard": guard_kwargs,
         "residual_scale": args.residual_scale,
+        "residual_base": args.residual_base,
         "forward_speed_cap": args.forward_speed_cap,
         "init_from": args.init_from,
         "walking_rules": {"flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING, "contact_N": CONTACT_N},
@@ -297,11 +304,16 @@ def main():
 
         src = Path(args.init_from)
         src_cfg = load_json(src / "config.json")
-        if src_cfg["env_id"] != args.env:
+        if env_family(src_cfg["env_id"]) != env_family(args.env):
             raise SystemExit(f"--init-from {src} was trained on {src_cfg['env_id']}, not {args.env}")
+        if src_cfg["env_id"] != args.env:  # e.g. v1 -> v3: same env family, base limits removed ([ENV] PR #7)
+            print(f"NOTE: --init-from {src} was trained on {src_cfg['env_id']}; continuing on {args.env}.")
         if float(src_cfg.get("residual_scale", 0.0) or 0.0) != float(args.residual_scale):
             raise SystemExit(f"--init-from {src} used residual_scale {src_cfg.get('residual_scale')}, this run"
                              f" {args.residual_scale}; the action meaning would change")
+        if args.residual_scale > 0 and run_residual_base(src_cfg) != args.residual_base:
+            raise SystemExit(f"--init-from {src} used residual base {run_residual_base(src_cfg)}, this run"
+                             f" {args.residual_base}; the action meaning would change")
         src_model, src_vn = find_model(src, "best")
         model.set_parameters(str(src_model), exact_match=True, device=args.device)
         if src_vn is not None:

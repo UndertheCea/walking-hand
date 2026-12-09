@@ -3,7 +3,7 @@
 Called automatically by train_ppo.py (skip with --skip-preflight, which is recorded in the run's
 config.json). Can also be run by hand:
 
-    python scripts/preflight.py --env WalkingHand-v1 --limit-guard terminate
+    python scripts/preflight.py --env WalkingHand-v3 --limit-guard terminate
 
 Each check is PASS, WARN or FAIL. Any FAIL stops training unless --skip-preflight is given.
 
@@ -11,7 +11,7 @@ Each check is PASS, WARN or FAIL. Any FAIL stops training unless --skip-prefligh
     env files     no env files changed on this branch vs origin/main        (rule 3)             FAIL
     rebased       origin/main is an ancestor of HEAD (no missed [ENV] merge) (rule 4)           WARN
     clean tree    no uncommitted changes in tracked files, so the recorded git hash is exact    WARN
-    env id        a current env id (not the v0 alias; v2 > v1 within a family is fine)          FAIL for v0
+    env id        a current env id (v3/v4; not the v0/v1/v2 aliases of the pre-fix envs)       FAIL for v0-v2
     limit guard   BaseLimitGuard on (the hand may not lean on a base joint limit)               WARN if off
     walk rules    walking-rule guards R1 flight / R2 alternation / R3 non-tip on               WARN if any off
     frozen config started from a configs/*.json file, so tactile RL can reuse the same settings WARN if not
@@ -84,8 +84,11 @@ def run_checks(env_id: str, limit_guard: str, config_file: str | None, fetch: bo
     m = re.search(r"-v(\d+)$", env_id)
     if not m:
         add("env id", "WARN", f"{env_id}: no version suffix")
-    elif m.group(1) == "0":
-        add("env id", "FAIL", f"{env_id} is a legacy alias of v1; use the explicit version")
+    elif m.group(1) in ("0", "1", "2"):
+        # [ENV] PR #7 (2026-12-07): v0/v1 now alias v3 and v2 aliases v4. A new run under an old id
+        # would be confused with results trained on the old v1/v2 (base joint limits).
+        new = "v4" if m.group(1) == "2" else "v3"
+        add("env id", "FAIL", f"{env_id} is an alias of {new} since the base-limit env change; use -{new}")
     else:
         add("env id", "PASS", env_id)
 
