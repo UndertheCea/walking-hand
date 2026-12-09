@@ -2,7 +2,7 @@
 
 Team: Nicole Shen, Tien-Hao Chen, Cheng-Yi Chen
 Drafted: 2026-11-13
-Updated: 2026-12-07
+Updated: 2026-12-09
 Final deadline: TBD (fill in; phase lengths below assume about four weeks)
 
 ## Goal
@@ -130,19 +130,51 @@ Decision: _pending (env owner)_
 
 ### Phase 3: RL training (~1.5 weeks) — **handoff**
 
-- [ ] PPO from Stable-Baselines3 with parallel CPU envs.
+- [x] PPO from Stable-Baselines3 with parallel CPU envs. _`scripts/train_ppo.py`; cluster runs via `scripts/curriculum_v3.sh` (2026-12-09)._
 - [ ] Pure RL on `WalkingHand-v2` (and optionally v1 for planar comparison).
-- [ ] Tactile RL on `WalkingHandTactile-v2` / `v1` — same architecture/actions; only obs differs.
+- [ ] Tactile RL on `WalkingHandTactile-v2` / `v1` — same architecture/actions; only obs differs. _2F / v3 done 2026-12-09 (3 seeds, same config and curriculum as pure; see the 2026-12-09 update); 3F / v4 not started._
 - [ ] Optional: residual PPO around `Stand3DController` (`scripts/train_residual_ppo.py`).
 - [ ] Actions: 9-D joint targets in [-1, 1], same limits as the classical baseline.
 - [ ] Reward: start from env defaults; iterate if policies hop/drag/vibrate.
 - [ ] Training randomization: friction + pushes, **identical** for pure and tactile.
-- [ ] Same step budget and ≥3 seeds per policy.
+- [ ] Same step budget and ≥3 seeds per policy. _2F / v3: 3 seeds each for pure and tactile, identical curriculum (2026-12-09)._
 - [x] Log env id + `git rev-parse --short HEAD` with every run. _`scripts/train_ppo.py` writes env id, env kwargs, seed, git commit (+ dirty flag) and library versions to `runs/<name>/config.json`._
 
 #### Pure RL plan (Austin, `train/austin-ppo`)
 
 Pure RL on both 2F (`WalkingHand-v1`) and 3F (`WalkingHand-v2`), each compared with the classical baseline on the same env. Tactile RL is not in this branch; it should reuse the frozen config below so the comparison stays fair.
+
+**Update 2026-12-09: pure and tactile RL retrained from scratch on v3, 3 seeds each (branch `train/austin-v3-tactile`, cluster runs in `/data/runs` on the `walking-hand-data` volume).**
+
+- What had to be retrained after PR #7: everything. The pre-v3 models (`stand_test_v1_residual` → `walk_v1_push`) were lost (not on disk, not on the cluster), and they were trained around the old keyframe with the pitch limit present. Nothing reported under "Status at end of 2026-12-07" or the Phase 4 tables applies to v3.
+- Residual base: `reset` (`ppo_pure_v3.json`). Holding the v3 keyframe with zero residual stands 60 s on v3; the old `v1_stand` base tips over after 9 s (`guard_end` tilt). `v1_stand` was only needed to continue the lost models.
+- Tactile RL = `WalkingHandTactile-v3`, the same config file, only `--env` differs. In 2F the ring touch value is always 0 (ring curled; R3 ends any episode where it touches), so the policy effectively senses index and middle only. Touch sensors match distal floor contact on v3: in 6000 checked steps every index/middle distal floor contact > 1 mN also read > 1 mN on the touch sensor, with no false positives (closes the Phase 4 "touch sensor may miss distal contacts" item for v3).
+- Recipe: `scripts/curriculum_v3.sh ENV PREFIX SEED OUT` (resumable; k8s Job template in the local `k8s/` folder): 1stand 0.5M → 2walk10 2M → 3walk20 → 4walk30 → 5walk40 → 6walk50 (1.5M each, number = `slip_penalty`) → 7r4 2M → 8r4b 2M → 9push 2M (pushes 0.2–0.8 N, friction 0.3–1.5), then `eval_policy.py` (20 episodes × 60 s per condition value: nominal, friction, push; metrics v9). About 13M steps, 1.5–2.5 h per seed on 9 CPUs. Identical for pure and tactile; runs `pure_v3e_s{0,1,2}_*` and `tact_v3e_s{0,1,2}_*`, last commit `838f083`.
+- Failures on the way (all training side; the env is unchanged):
+  1. Stand with the full config: with `slip_penalty` 50 from the first step, exploration noise made every step cost about −1.8, so PPO learned to end episodes after 2 steps. Fix: no R4/R5 penalties in the stand stage (as the pre-v3 stand test).
+  2. Walk, slip 10 → 30: standing still earned +0.97 per step, the walk10 policies +0.07 (pure) / −0.50 (tactile); tactile walk30 stopped walking. Fix: `--stall-penalty` (new): reward −= 2 per step while the 1 s mean forward speed is below 1 cm/s, `alive_bonus` 2 (standing earns ~0), and `slip_penalty` in steps of 10.
+  3. `forward_reward_weight` 40 (tried for 2) and the stall penalty alone both gave the skating exploit (0.2 steps/s, 21–24 short re-contacts/s). Fix: `recontact_penalty` 0.5 → 5 (skating −0.42 per step, walking +0.9–1.8).
+  4. With the 2.0 R2 penalty, tactile gave up alternation as `slip_penalty` rose (same-finger steps 2% → 23%). Fix: R2 `terminate` from walk30 on (the plan in the stage-2 notes).
+  5. R4 plateau at ~1.4 cm/s sliding in contact: one finger is planted, the other is lightly loaded and skids (~3 cm/s while in contact). Fix: R4 hinge `--slip-excess-penalty` (new, per tip, slip above 0.8 cm/s): 7r4 at 50, then 8r4b at 100 (at 50 every seed sat at the limit, tactile on the fast side: median sliding in contact pure 0.81–0.88 cm/s, tactile 0.90–1.27).
+- Before pushes (`*_8r4b`, 20 nominal episodes): `walk_rules_ok` pure 20 / 15 / 17 of 20 (s0/s1/s2; 1.77 / 1.58 / 1.30 m per 60 s), tactile 8 / 19 / 20 of 20 (0.88 / 1.71 / 2.29 m). Tactile s0 gets stuck standing on the index finger in 8 of 20 episodes; it has lagged since its walk stages.
+- Final models (`*_9push`, full eval; `walk_rules_ok` / falls / distance in 60 s):
+
+  | Condition | pure s0 | pure s1 | pure s2 | tactile s0 | tactile s1 | tactile s2 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | nominal | 95% / 0% / 1.39 m | 90% / 0% / 1.32 m | 95% / 0% / 1.19 m | 65% / 0% / 1.18 m | 70% / 0% / 1.34 m | 90% / 0% / 1.87 m |
+  | friction 0.1 | 0% / 10% / −2.25 m | 0% / 100% / −0.02 m | 0% / 100% / 0.02 m | 30% / 0% / 0.43 m | 0% / 30% / −0.22 m | 0% / 100% / 0.01 m |
+  | friction 0.2 | 0% / 0% / −1.50 m | 0% / 95% / 0.00 m | 5% / 100% / 0.02 m | 75% / 0% / 0.49 m | 0% / 80% / −0.36 m | 0% / 100% / 0.02 m |
+  | friction 0.3 | 0% / 0% / 0.25 m | 5% / 40% / 0.44 m | 15% / 0% / 0.61 m | 85% / 0% / 0.57 m | 55% / 0% / 0.83 m | 40% / 20% / 0.53 m |
+  | friction 0.5 | 100% / 0% / 0.77 m | 85% / 5% / 0.92 m | 100% / 0% / 0.96 m | 85% / 0% / 0.68 m | 100% / 0% / 0.79 m | 90% / 0% / 0.92 m |
+  | friction 2.0 | 90% / 0% / 1.38 m | 60% / 0% / 1.16 m | 75% / 0% / 1.30 m | 40% / 0% / 1.34 m | 30% / 0% / 1.19 m | 0% / 0% / 2.18 m |
+  | push 0.4 N | 70% / 0% / 1.30 m | 45% / 5% / 1.32 m | 60% / 0% / 1.00 m | 25% / 50% / 0.62 m | 0% / 5% / 0.41 m | 60% / 0% / 1.86 m |
+  | push 0.6 N | 10% / 0% / 0.74 m | 0% / 5% / 0.81 m | 10% / 0% / 0.50 m | 35% / 90% / 0.30 m | 0% / 0% / 0.20 m | 10% / 0% / 1.66 m |
+  | push 0.8 N | 0% / 0% / 0.25 m | 0% / 10% / 0.35 m | 0% / 0% / 0.15 m | 35% / 90% / 0.15 m | 0% / 5% / 0.15 m | 0% / 0% / 0.76 m |
+  | push 1.2 N | 0% / 0% / 0.18 m | 25% / 55% / 0.11 m | 0% / 30% / 0.09 m | 20% / 75% / 0.07 m | 5% / 60% / 0.10 m | 0% / 25% / 0.22 m |
+
+- Reading: pure and tactile RL both walk on v3 by the five walking rules without the pitch limit, with no falls on nominal and friction ≥ 0.5 (mean nominal `walk_rules_ok`: pure 93%, tactile 75%; tactile s2 is the fastest policy, 1.87 m). Seed spread is larger than the pure–tactile difference in most conditions: at friction 0.1–0.3 tactile s0 keeps walking by the rules where every pure seed falls or slides backward, but tactile s2 falls like pure s1/s2; under 0.6 N pushes tactile s2 keeps walking 1.66 m while tactile s0 falls 90%. So no tactile effect can be claimed from 3 seeds; aggregate with `run_matrix.py` and add seeds before reporting. Under pushes ≥ 0.6 N every policy stops walking by the rules (mostly R3: non-fingertip contact); on v3 a fall is real (no pitch stop). The push stage costs speed on nominal (e.g. pure s0 1.77 → 1.39 m, tactile s2 2.29 → 1.87 m).
+- Earlier runs on the volume, kept for the record: `*_v3_*` (failed stand), `*_v3b_*` (no stall penalty, slip 10 → 30 → 50), `*_v3c_*`/`*_v3d_*` (skating), `*_v3e_s*_8push` (push from 7r4, hinge 50), `tact_v3e_s0_7r4b` (7r4 + 3M), `*_r2penalty`/`*_unfinished_*` (stopped stages).
+- Not done: the classical baselines are not yet retuned for v3 (no Walk2D comparison on v3); 3F / v4 not started; `configs/ppo_pure_v3.json` still a draft (freeze it with this recipe before the final comparison); `run_matrix.py` aggregation over seeds.
 
 **Update 2026-12-08: rebased onto the base-limit env fix ([ENV] PR #7, `WalkingHand-v3`/`v4`).**
 
@@ -248,7 +280,7 @@ Tooling:
     - [x] Results overwrite: runs with different `--conditions` for the same controller and env write to the same folder and replace each other's CSVs. _Fixed 2026-12-05: results in a folder are merged (new condition values replace old ones) only when settings match; `--fresh` starts over._
     - [x] Add an `end_reason` column (upright, palm height, time limit) so threshold terminations and real falls can be told apart. _Done 2026-12-05, plus `min_palm_height_m`, `palm_drag_frac` and `end_<reason>_rate` in the summary. Confirms: Walk3D ends by `upright` at min palm height 9.8 cm; Walk2D push falls end by `palm_height` (2.8 cm)._
     - [x] Tip slip uses fingertip-site displacement while in contact, which also counts rolling (the site sits inside the distal link). Walk2D shows 0.5–3.4 m slip per m walked. Switch to contact-point tangential velocity. _Fixed 2026-12-05 (metrics v2). Hold on v1: 3.5 mm in 60 s (sanity check). Walk2D on v1: 0.9–1.4 m slip in 60 s, index 0.7–1.0 m, sliding at 1.3–2.1 cm/s while in contact, faster than it walks (~1.2 cm/s): the stance index finger is dragged, not planted. Walk3D on v2: 0.6–0.7 m per m walked._
-    - [ ] Touch sensor may miss distal contacts: on Walk2D the middle distal link carries > 1 mN floor contact far more often than its touch sensor reports (`contact_frac_middle` 0.13–0.22, yet 0.16–0.42 m of force-filtered slip). The 1 cm touch site may not cover where the link meets the floor. Check with a per-geom floor-contact diagnostic; matters for tactile RL.
+    - [x] Touch sensor may miss distal contacts: on Walk2D the middle distal link carries > 1 mN floor contact far more often than its touch sensor reports (`contact_frac_middle` 0.13–0.22, yet 0.16–0.42 m of force-filtered slip). The 1 cm touch site may not cover where the link meets the floor. Check with a per-geom floor-contact diagnostic; matters for tactile RL. _Checked on v3 2026-12-09: every index/middle distal floor contact > 1 mN also reads > 1 mN on the touch sensor (6000 steps, hold + random motion), no false positives. Walk2D on v3 not rechecked._
     - [x] Hold on v1 stands mostly on the index tip (middle tip in contact 2.5–10% of steps) and drifts 5.6 cm in 60 s, so other parts likely touch the floor. Diagnostic: share of time each geom touches the floor. _Checked 2026-12-06: no other part touches the floor; the missing support is the `root_pitch` joint limit (see "Open decision: base pitch limit acts as a support")._
     - [x] Push recovery time is unreliable for slow, oscillating gaits: the 1 s pre-push reference speed is often ~0 and pushes every 1–3 s overlap the 2 s window. Use the nominal mean speed as reference and handle overlap. Survival after a push is fine. _Resolved 2026-12-06 (metrics v3 → v4): pushes spaced 3–5 s, ±x on planar bases; a posture-based recovery time (v3) still read 0 s at every force for Walk2D, so recovery time was dropped in v4 and replaced by excess drop over nominal windows. Walk2D on v1 (v3 run, ±x pushes): 0.2–0.8 N 45/45 pushes survived each, 1.0 and 1.2 N 29/31; falls 67% at 1.0 N (was 33% with random-direction pushes, whose y part does nothing on v1). v4 run: excess palm-height drop of survived pushes is within ±1 mm at every force (0.2–1.2 N), so for Walk2D a push either has no visible posture effect or knocks it over._
 
