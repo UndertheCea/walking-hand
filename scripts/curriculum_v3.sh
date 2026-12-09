@@ -19,6 +19,9 @@
 #                  with the stall penalty) and than dying (0); 2026-12-09 tactile walk30 collapsed into
 #                  standing after the 10 -> 30 jump.
 #   7push    2M    config as is: pushes 0.2-0.8 N, friction 0.3-1.5
+#   From walk30 on, R2 (same finger twice) ends the episode (--alternation-guard terminate): with the
+#   2.0 penalty the tactile policy traded alternation for less slip as slip_penalty rose (2026-12-09
+#   tact_v3e: 2-3% same-finger steps at walk10/20, 15% at walk30, 23% at walk40).
 set -euo pipefail
 ENV=$1; PREFIX=$2; SEED=$3; OUT=$4; shift 4
 EXTRA=("$@")
@@ -54,10 +57,13 @@ stage stand  "${base}_1stand"  -        --total-steps 500000  --push-range 0 0 -
     --env-kwarg alive_bonus=1.0 --slip-penalty 0 --recontact-penalty 0 --overspeed cap --stall-penalty 0
 stage walk10 "${base}_2walk10" "${base}_1stand"  --total-steps 2000000 --push-range 0 0 --slip-penalty 10
 stage walk20 "${base}_3walk20" "${base}_2walk10" --total-steps 1500000 --push-range 0 0 --slip-penalty 20
-stage walk30 "${base}_4walk30" "${base}_3walk20" --total-steps 1500000 --push-range 0 0 --slip-penalty 30
-stage walk40 "${base}_5walk40" "${base}_4walk30" --total-steps 1500000 --push-range 0 0 --slip-penalty 40
-stage walk50 "${base}_6walk50" "${base}_5walk40" --total-steps 1500000 --push-range 0 0 --slip-penalty 50
-stage push   "${base}_7push"   "${base}_6walk50" --total-steps 2000000
+stage walk30 "${base}_4walk30" "${base}_3walk20" --total-steps 1500000 --push-range 0 0 --slip-penalty 30 \
+    --alternation-guard terminate
+stage walk40 "${base}_5walk40" "${base}_4walk30" --total-steps 1500000 --push-range 0 0 --slip-penalty 40 \
+    --alternation-guard terminate
+stage walk50 "${base}_6walk50" "${base}_5walk40" --total-steps 1500000 --push-range 0 0 --slip-penalty 50 \
+    --alternation-guard terminate
+stage push   "${base}_7push"   "${base}_6walk50" --total-steps 2000000 --alternation-guard terminate
 
 echo "=== final eval $(date +%T)"
 python -u scripts/eval_policy.py --run "$OUT/${base}_7push" --episodes "$EVAL_EPISODES" --fresh ${EVAL_FLAGS[@]+"${EVAL_FLAGS[@]}"} \
