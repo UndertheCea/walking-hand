@@ -38,6 +38,7 @@ Question: how much does touch sensing help learned walking when friction changes
 | 2026-12-07 | Train in stages: stand → walk → pushes and friction. | Training to walk from scratch failed. |
 | 2026-12-07 | Report fall rate together with `walk_rules_ok`. | Under pushes PPO avoids falling by breaking the rules. |
 | 2026-12-08 | Old v1 models on v3 keep the old v1 stand pose as their residual base. | The v3 stand pose already includes the learned correction. |
+| 2026-12-09 | Docker installs CPU-only PyTorch (`requirements-train.txt`). | The default CUDA build crashes in Docker on Apple-silicon Macs. The container has no GPU. |
 
 ## Open decisions
 
@@ -82,6 +83,7 @@ Done:
 - Pre-training check `scripts/preflight.py`: right branch, up to date with `main`, current env id.
 - Training guard: ends an episode when the walking rules are broken, the palm drags, or the hand tilts past the old limits.
 - Draft configs `configs/ppo_pure_v3.json` and `configs/ppo_pure_v4.json`.
+- Training and eval run in Docker on Apple-silicon Macs. See README, "PPO training in Docker".
 - 2-finger models trained on v1 (models are not in git):
 
 | Model | Stage | Result on v1 |
