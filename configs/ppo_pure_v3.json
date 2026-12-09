@@ -23,7 +23,7 @@
   "overspeed": "penalty",
   "slip_penalty": 50.0,
   "recontact_penalty": 0.5,
-  "stall_penalty": 1.0,
+  "stall_penalty": 2.0,
   "stall_speed": 0.01,
   "stall_window": 50,
   "residual_scale": 0.3,
@@ -46,13 +46,12 @@
   "checkpoint_every": 500000,
   "env_kwarg": [
     "push_axis=sagittal",
-    "alive_bonus=1.0",
-    "forward_reward_weight=40"
+    "alive_bonus=2.0"
   ],
   "_why_push_axis": "planar base: a y push does nothing, so push along +/-x (same as eval_policy.py --push-axis auto)",
   "_why_residual": "policy outputs a correction around the stand pose (ResidualAction); zero output holds the pose",
-  "_why_reward": "alive_bonus 1.0 and forward_speed_cap 0.05 m/s (overspeed penalty): forward reward is capped at 40 x 0.05 = 2.0 per step and speed above the cap is a net loss, so a lunge or sprint that ends the episode never beats walking at the cap (2026-12-07 lunge run, then with weight 20). Weight 40 since 2026-12-09, see _why_stall.",
+  "_why_reward": "alive_bonus 2.0, forward_reward_weight 20 (env default) and forward_speed_cap 0.05 m/s (overspeed penalty): forward reward is at most 20 x 0.05 = 1.0 per step and speed above the cap is a net loss, so a lunge or sprint never beats walking (2026-12-07 lunge run).",
   "_why_r4_r5": "R4 slip_penalty 50 x sliding speed (m/s); history: 10 -> 30 (2026-12-07: at 10 the alternating policy still slid ~60% of its distance) -> 50 (2026-12-07: at 30 R4 sat at the 1 cm/s limit, 0.84-1.11 cm/s); R5 recontact_penalty 0.5 per tap; overspeed penalty makes speed above the cap a net loss (2026-12-07 skating run)",
   "_why_residual_base": "reset: the v3 keyframe is the fingertip-balance pose, and holding it (zero residual) stands 60 s on v3; v1_stand (pre-v3 keyframe) tips over after 9 s on v3 (guard_end tilt). v1_stand was only kept to continue the pre-v3 models, which are lost (2026-12-09).",
-  "_why_stall": "2026-12-09 (v3 retrain): under slip_penalty 30 standing still earned +0.97 per step vs +0.09 (pure) / -0.45 (tactile) for the walk10 policies, and the tactile walk collapsed into standing. stall_penalty 1.0 (= alive_bonus) when the 1 s mean forward speed is below 1 cm/s makes standing earn 0; forward_reward_weight 20 -> 40 (cap still 0.05 m/s, so at most 2.0 per step) keeps a sliding walk above 0 (dying). Same for pure and tactile."
+  "_why_stall": "2026-12-09 (v3 retrain). (1) Under slip_penalty 30 standing still earned +0.97 per step vs +0.07 (pure) / -0.50 (tactile) for the walk10 policies, and the tactile walk collapsed into standing. (2) Fix attempt forward_reward_weight 40 + stall_penalty 1: pure walk10 learned the skating exploit (0.26 steps/s, 21 short re-contacts/s, 1.56 m slip per m). (3) Now alive_bonus 2 + stall_penalty 2 (standing earns ~0) with forward weight 20: per-step reward (stochastic actions) at slip 10/20/30: walk(pure) +1.96/+1.49/+1.04, walk(tactile) +1.62/+1.11/+0.32, skate +1.39/+0.70/+0.00, stand +0.07, so walking beats skating, standing and dying. Same for pure and tactile."
 }
