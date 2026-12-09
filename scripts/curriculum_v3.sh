@@ -6,17 +6,19 @@
 #   ENV     WalkingHand-v3 or WalkingHandTactile-v3
 #   PREFIX  run-name prefix, e.g. pure_v3 -> pure_v3_s0_1stand, pure_v3_s0_2walk10, ...
 #   OUT     parent folder of the run folders (runs/ locally, /data/runs on the cluster)
-#   Set START_AT=<stage> (stand, walk10, walk30, walk50, push) to resume after a finished stage.
+#   Set START_AT=<stage> (stand, walk10, walk20, walk30, walk40, walk50, push) to resume after a finished stage.
 #   Set EVAL_EPISODES (default 20) for the final eval_policy.py run.
 #
 # Stages (settings = configs/ppo_pure_v3.json plus the per-stage overrides below):
-#   1stand   0.5M  forward_reward_weight=0, no pushes, no R4/R5 penalties (learn to stand on the fingertips;
-#                  with slip_penalty 50 exploration noise makes every step cost ~ -1.8, so PPO learns to end
-#                  episodes at once: 2026-12-09 run pure_v3_s0_1stand, 2.2-step episodes)
+#   1stand   0.5M  forward_reward_weight=0, no pushes, no R4/R5 or stall penalties (learn to stand on the
+#                  fingertips; with slip_penalty 50 exploration noise makes every step cost ~ -1.8, so PPO
+#                  learns to end episodes at once: 2026-12-09 run pure_v3_s0_1stand, 2.2-step episodes)
 #   2walk10  2M    no pushes, slip_penalty 10                   (alternating steps)
-#   3walk30  2M    no pushes, slip_penalty 30                   (less sliding)
-#   4walk50  2M    no pushes, slip_penalty 50 (= config)        (R4 under 1 cm/s)
-#   5push    2M    config as is: pushes 0.2-0.8 N, friction 0.3-1.5
+#   3walk20 .. 6walk50  1.5M each, no pushes, slip_penalty 20 / 30 / 40 / 50 (R4 under 1 cm/s). Steps of
+#                  10, not 10 -> 30 -> 50: a walk that still slides must keep earning more than standing (0
+#                  with the stall penalty) and than dying (0); 2026-12-09 tactile walk30 collapsed into
+#                  standing after the 10 -> 30 jump.
+#   7push    2M    config as is: pushes 0.2-0.8 N, friction 0.3-1.5
 set -euo pipefail
 ENV=$1; PREFIX=$2; SEED=$3; OUT=$4; shift 4
 EXTRA=("$@")
@@ -41,13 +43,15 @@ stage() {  # stage <key> <name> <prev-name or -> <train_ppo.py flags...>
 }
 
 stage stand  "${base}_1stand"  -        --total-steps 500000  --push-range 0 0 --env-kwarg forward_reward_weight=0 \
-    --slip-penalty 0 --recontact-penalty 0 --overspeed cap
+    --slip-penalty 0 --recontact-penalty 0 --overspeed cap --stall-penalty 0
 stage walk10 "${base}_2walk10" "${base}_1stand"  --total-steps 2000000 --push-range 0 0 --slip-penalty 10
-stage walk30 "${base}_3walk30" "${base}_2walk10" --total-steps 2000000 --push-range 0 0 --slip-penalty 30
-stage walk50 "${base}_4walk50" "${base}_3walk30" --total-steps 2000000 --push-range 0 0 --slip-penalty 50
-stage push   "${base}_5push"   "${base}_4walk50" --total-steps 2000000
+stage walk20 "${base}_3walk20" "${base}_2walk10" --total-steps 1500000 --push-range 0 0 --slip-penalty 20
+stage walk30 "${base}_4walk30" "${base}_3walk20" --total-steps 1500000 --push-range 0 0 --slip-penalty 30
+stage walk40 "${base}_5walk40" "${base}_4walk30" --total-steps 1500000 --push-range 0 0 --slip-penalty 40
+stage walk50 "${base}_6walk50" "${base}_5walk40" --total-steps 1500000 --push-range 0 0 --slip-penalty 50
+stage push   "${base}_7push"   "${base}_6walk50" --total-steps 2000000
 
 echo "=== final eval $(date +%T)"
-python -u scripts/eval_policy.py --run "$OUT/${base}_5push" --episodes "$EVAL_EPISODES" --fresh ${EVAL_FLAGS[@]+"${EVAL_FLAGS[@]}"} \
-    --conditions nominal friction push --out "$OUT/${base}_5push/eval_full" | tail -n 60
+python -u scripts/eval_policy.py --run "$OUT/${base}_7push" --episodes "$EVAL_EPISODES" --fresh ${EVAL_FLAGS[@]+"${EVAL_FLAGS[@]}"} \
+    --conditions nominal friction push --out "$OUT/${base}_7push/eval_full" | tail -n 60
 echo "=== done $(date +%T)"
