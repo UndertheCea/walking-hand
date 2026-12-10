@@ -241,8 +241,45 @@ class _FactoryController:
         return self._call(obs, env)
 
 
+# --------------------------------------------------------------------------- video camera
+class TrackingCamera:
+    """Offscreen renderer whose camera follows the palm, so a walking hand stays in view.
+
+    The env's own render() uses the scene's fixed free camera, and the hand leaves the frame after
+    ~15 s of walking. This is eval tooling only: it renders the same model and data, the env is
+    unchanged. azimuth 90 = side view (the hand walks left to right along +x).
+    """
+
+    def __init__(self, width=640, height=480, distance=0.35, azimuth=90.0, elevation=-15.0):
+        self.size = (height, width)
+        self.distance, self.azimuth, self.elevation = distance, azimuth, elevation
+        self.renderer = None
+        self.cam = None
+
+    def __call__(self, env):
+        import mujoco
+
+        u = env.unwrapped
+        if self.renderer is None:
+            m = u.model
+            m.vis.global_.offwidth = max(m.vis.global_.offwidth, self.size[1])
+            m.vis.global_.offheight = max(m.vis.global_.offheight, self.size[0])
+            self.renderer = mujoco.Renderer(m, *self.size)
+            self.cam = mujoco.MjvCamera()
+            self.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            self.cam.trackbodyid = int(u.palm_id)
+            self.cam.distance, self.cam.azimuth, self.cam.elevation = self.distance, self.azimuth, self.elevation
+        self.renderer.update_scene(u.data, camera=self.cam)
+        return self.renderer.render()
+
+    def close(self):
+        if self.renderer is not None:
+            self.renderer.close()
+            self.renderer = None
+
+
 # --------------------------------------------------------------------------- one episode
-def run_episode(env, ctrl, seed, reset_options=None, frames=None):
+def run_episode(env, ctrl, seed, reset_options=None, frames=None, camera=None):
     import numpy as np
 
     u = env.unwrapped
@@ -270,8 +307,9 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
     slip_steps = np.zeros(len(tip_ids))
     contact_steps = np.zeros(len(tip_ids))
     terminated = truncated = False
+    grab = camera if camera is not None else (lambda e: e.render())
     if frames is not None:
-        frames.append(env.render())
+        frames.append(grab(env))
 
     while not (terminated or truncated):
         action = ctrl.act(obs, env)
@@ -303,7 +341,7 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
         g_nontip_force += gs["nontip_force"]
         g_total_force += gs["total_force"]
         if frames is not None:
-            frames.append(env.render())
+            frames.append(grab(env))
 
     steps = len(vs)
     distance = xs[-1] - x0
@@ -652,6 +690,8 @@ def main():
                     help="direction of the push condition; auto = sagittal (+/-x) on a planar base, where a y push"
                          " does nothing, and horizontal (random xy) otherwise")
     ap.add_argument("--video", type=int, default=0, help="record this many nominal episodes (plus one per push value)")
+    ap.add_argument("--camera", default="track", choices=["track", "fixed"],
+                    help="video camera: track = follows the palm (side view); fixed = the scene's default camera")
     ap.add_argument("--out", default=None)
     ap.add_argument("--fresh", action="store_true",
                     help="discard results already in the output folder instead of merging with them")
@@ -722,10 +762,12 @@ def main():
                 venv = None
         if venv is None:
             n_video = 0
+        camera = TrackingCamera() if (n_video and args.camera == "track") else None
         for i, seed in enumerate(seeds):
             record = i < n_video
             frames = [] if record else None
-            ep, pushes = run_episode(venv if record else env, ctrl, seed, reset_opts, frames)
+            ep, pushes = run_episode(venv if record else env, ctrl, seed, reset_opts, frames,
+                                     camera=camera if record else None)
             tag = {"controller": label, "env_id": env_id, "condition": cond,
                    "value": "" if value is None else value, "seed": seed}
             rows.append({**tag, **ep})
