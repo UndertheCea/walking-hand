@@ -22,7 +22,7 @@ Question: how much does touch sensing help learned walking when friction changes
 | --- | --- |
 | Env | `WalkingHand-v3` (planar, 2 fingers) and `v4` (spatial, 3 fingers). Pitch-limit support removed (PR #7). |
 | Classical baselines | Work on v1/v2, but they leaned on the pitch limit. Need retuning for v3/v4. |
-| Pure RL, 2 fingers | Walks under the walking rules on v1. Must be re-checked and retrained on v3. |
+| Pure RL, 2 fingers | v1 models still walk on v3 without retraining. Friction and push sweeps on v3 not run yet. |
 | Pure RL, 3 fingers | Not started. |
 | Tactile RL | Not started. |
 | Evaluation | Tooling done. Final comparison not run. |
@@ -38,6 +38,7 @@ Question: how much does touch sensing help learned walking when friction changes
 | 2026-12-07 | Train in stages: stand → walk → pushes and friction. | Training to walk from scratch failed. |
 | 2026-12-07 | Report fall rate together with `walk_rules_ok`. | Under pushes PPO avoids falling by breaking the rules. |
 | 2026-12-08 | Old v1 models on v3 keep the old v1 stand pose as their residual base. | The v3 stand pose already includes the learned correction. |
+| 2026-12-09 | Docker installs CPU-only PyTorch (`requirements-train.txt`). | The default CUDA build crashes in Docker on Apple-silicon Macs. The container has no GPU. |
 
 ## Open decisions
 
@@ -82,17 +83,18 @@ Done:
 - Pre-training check `scripts/preflight.py`: right branch, up to date with `main`, current env id.
 - Training guard: ends an episode when the walking rules are broken, the palm drags, or the hand tilts past the old limits.
 - Draft configs `configs/ppo_pure_v3.json` and `configs/ppo_pure_v4.json`.
+- Training and eval run in Docker on Apple-silicon Macs. See README, "PPO training in Docker".
 - 2-finger models trained on v1 (models are not in git):
 
-| Model | Stage | Result on v1 |
-| --- | --- | --- |
-| `stand_test_v1_residual` | Stand | Stands on its fingertips in 3/3 episodes. |
-| `walk_v1_slip50` | Walk | Passes all walking rules in 3/3 episodes, 2.5–3.2 cm/s. |
-| `walk_v1_push` | Pushes and friction | Best model. Passes the rules in 95% of episodes, 2.8 cm/s. Fails at pushes of 0.6 N or more. |
+| Model | Stage | Result on v1 | Result on v3, nominal |
+| --- | --- | --- | --- |
+| `stand_test_v1_residual` | Stand | Stands on its fingertips in 3/3 episodes. | Not run |
+| `walk_v1_slip50` | Walk | Passes all walking rules in 3/3 episodes, 2.5–3.2 cm/s. | Not run |
+| `walk_v1_push` | Pushes and friction | Best model. Passes the rules in 95% of episodes, 2.8 cm/s. Fails at pushes of 0.6 N or more. | Passes the rules in 20/20 episodes, 2.7 cm/s, no falls. |
 
 Next:
 
-1. Copy the models into `runs/` and evaluate `walk_v1_push` on v3.
+1. Run the friction and push sweeps for `walk_v1_push` on v3.
 2. Fine-tune the 2-finger models on v3.
 3. Check whether the failures at 0.6 N and above come from backward pushes.
 4. 3-finger stand test on v4.
