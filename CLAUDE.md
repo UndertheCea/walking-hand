@@ -4,7 +4,7 @@ Read this before doing any work in this repo. These rules apply to every contrib
 
 ## Project in one paragraph
 
-A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Current envs: planar 2-finger `WalkingHand-v3` and spatial 3-finger `WalkingHand-v4` (old ids `v1`/`v2` are aliases). Classical baselines: `Stand2D` / `Walk2D` (planar) and `Stand3D` / `Walk3D` (spatial). Pure RL (PPO) is in progress; tactile RL is next. Plan, status, and env changelog: `roadmap.md`. Setup and API: `README.md`.
+A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Project scope is planar 2-finger `WalkingHand-v3` (old ids `v1`/`v0` are aliases). Spatial 3-finger `WalkingHand-v4` remains in the repo and is outside the project scope. Active classical baselines are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. The current comparison uses metrics v10 and `configs/comparison_runs.json`, with `scripts/eval_policy.py` and `scripts/compare_app.py`. Plan, status, and env changelog: `roadmap.md`. Setup: `README.md`.
 
 ## Rules
 
@@ -95,10 +95,10 @@ These hold for classical, pure RL and tactile RL alike. Changing one is a team d
 
 | Script | Env | Controllers |
 | --- | --- | --- |
-| `scripts/run_2d.py` | `WalkingHand-v1` (alias of `v3`) | `Stand2DController`, `Walk2DController` |
-| `scripts/run_3d.py` | `WalkingHand-v2` (alias of `v4`) | `Stand3DController`, `Walk3DController` |
+| `scripts/run_2d.py` | `WalkingHand-v3` | tip / com / cp / wbc / force × OL/CL (tuned JSON) |
+| `scripts/eval_policy.py` | same | Fair nominal / friction / push metrics (+ optional videos) |
 
-Modules live under `walking_hand/baseline/` (`stand2d.py`, `stand3d.py`, `walk2d.py`, `walk3d.py`, `finger_ik.py`, `force_mpc.py`). Action space is 9-D; baseline eval episodes are 60 s via `max_episode_steps=3000`.
+Params: `configs/baseline_defaults.json` via `tuned_defaults.py`. Modules: `tip_walk.py`, `com_fsm_walk.py`, `raibert_walk.py`, `wbc_walk.py`, `height_force_walk.py`, `stand2d.py`. Action space 9-D; eval episodes 60 s (`max_episode_steps=3000`). Spatial 3D classical baselines are not the active compare target.
 
 ## CI (`.github/workflows/`)
 

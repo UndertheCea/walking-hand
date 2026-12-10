@@ -1,0 +1,14 @@
+{
+  "metrics_version": 10,
+  "episodes_per_condition": 20,
+  "seed_base": 1000,
+  "horizon_steps": 3000,
+  "control_dt_s": 0.02,
+  "summary_rows": 210,
+  "source": "runs/comparison/comparison_summary.csv",
+  "video_seed": 1000,
+  "video_horizon_steps": 1500,
+  "summary_sha256": "8d8b1e17e145a9e86e20941f04227d9566f295e6b735b7ac444f4e0ebcb62b55",
+  "evaluation_commit": "d56e220ff7586fb0db35e40a154156b454aa7a81",
+  "training_commit": "f9c66d6b380c7ea246ec0c4491a028bbdf9ab175"
+}

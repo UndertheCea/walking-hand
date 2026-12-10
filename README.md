@@ -1,74 +1,100 @@
 # Walking Hand
 
-Make a five-finger robotic hand walk in MuJoCo. Classical stand/walk baselines are done; next is RL (pure PPO and tactile PPO) on the same env. Plan and status: [roadmap.md](roadmap.md).
+Make a five-finger robotic hand walk in MuJoCo. Classical walk baselines compare against pure PPO and tactile PPO on the same planar environment. Plan and status: [roadmap.md](roadmap.md).
 
-## Controllers (classical baseline — ready)
+## Current progress (2026-12-10)
 
-| | Planar / locked (`WalkingHand-v3`, v1 alias) | Spatial / unlocked (`WalkingHand-v4`, v2 alias) |
+Branch `train/nicole-baselines` now includes `main` and the metrics-v10 comparison.
+
+| Area | Status |
+| --- | --- |
+| Classical baselines | Ten planar profiles are tuned: tip, com, cp, wbc, and force, each open loop and closed loop. |
+| Comparison | 14 methods, metrics v10, 20 episodes, seeds 1000–1019, 15 conditions, 4,200 episodes. |
+| Videos | One seed-1000 clip per method and condition, up to 30 seconds, tracking camera. |
+| Report draft | `report.tex` and `report_assets/` describe the v10 comparison. Team review is still open. |
+| Scope | Planar 2-finger `WalkingHand-v3`. 3-finger walking will not be used. |
+| Still open | Narrated 2–3 minute video, submission ZIP, and merge of this branch into `main`. |
+
+Nominal result from the frozen comparison: push-trained pure PPO seed 1 travels 118.8 cm and passes R1–R6 in 20/20 episodes. TIP CL is the longest classical profile at 60.7 cm. None of the ten classical profiles passes all walking rules. Pure uses training seed 1 and tactile uses training seed 0, so this comparison does not isolate the effect of touch.
+
+## What's new for teammates
+
+Pull `train/nicole-baselines` to get the code. The comparison data is not in git.
+
+| What | Where | In git? |
 | --- | --- | --- |
-| Stand | `Stand2DController` — lean / gyro PD | `Stand3DController` — lean + CoM / Jacobian / height |
-| Walk | `Walk2DController` — elevated tip IK | `Walk3DController` — force-MPC + Bézier tripod |
-| Script | `scripts/run_2d.py` | `scripts/run_3d.py` |
-| Fingers | 2 walking (index+middle; ring curled) | 3 walking (index+middle+ring) |
+| Tuned planar params | [`configs/baseline_defaults.json`](configs/baseline_defaults.json) | Yes |
+| Comparison catalog | [`configs/comparison_runs.json`](configs/comparison_runs.json) | Yes, once committed |
+| Compare UI | `scripts/compare_app.py`, `scripts/comparison_data.py`, `requirements-viz.txt` | Yes, once committed |
+| Frozen v10 evaluations | `runs/comparison/evaluations/` | No |
+| Frozen PPO checkpoints | `runs/comparison/checkpoints/` | No |
+| 30-second clips | `runs/compare_videos/` | No |
+| Report draft | `report.tex`, `report.pdf`, `report_assets/` | No, currently untracked |
 
-Python class names cannot start with a digit; these mean 2DStand / 2DWalk / 3DStand / 3DWalk.
-
-**Impedance:** high-level controllers output joint targets `q_des`. Low-level tracking is MuJoCo position actuators (`kp=8`, `kv=0.15`). An explicit Python impedance law is still deferred until torque actuators (see roadmap Phase 1).
+To open the comparison app, copy `runs/comparison/` and `runs/compare_videos/` into the repo first.
 
 ```bash
 export PYTHONPATH=.
-source .venv/bin/activate   # or: docker compose run --rm mujoco ...
-
-python scripts/run_2d.py                      # planar walk (default), 60 s
-python scripts/run_2d.py --mode stand
-python scripts/run_2d.py --mode walk --push
-python scripts/run_2d.py --sweep --out runs/2d
-
-python scripts/run_3d.py                      # spatial walk (default), 60 s
-python scripts/run_3d.py --mode stand
-python scripts/run_3d.py --mode walk --push --sweep
-mjpython scripts/run_3d.py --render           # live viewer (macOS)
-
-# Palm desired vs actual + CoM vs support polygon plots
-python scripts/diagnose_walk.py --dim 2 --seconds 20 --out runs/diag_2d
-python scripts/diagnose_walk.py --dim 3 --seconds 20 --out runs/diag_3d
+source .venv/bin/activate
+pip install -r requirements-viz.txt
+streamlit run scripts/compare_app.py
 ```
 
-## For RL teammates (Phase 3)
-
-Classical baselines are stable enough to compare against. Suggested next work:
-
-1. **Pure PPO** on `WalkingHand-v4` (spatial) and/or `WalkingHand-v3` (planar).
-2. **Tactile PPO** on `WalkingHandTactile-v4` / `v3` — same policy/actions, + fingertip touch in obs.
-3. Optional **residual PPO** around stand: `scripts/train_residual_ppo.py` (`Stand3DController` + residual).
-
-Shared rules (see `CLAUDE.md`):
-
-- Same env version, limits, friction/push randomization for both RL policies.
-- Training branches: `train/<name>-<topic>`; rebase after any `[ENV]` merge.
-- Keep checkpoints out of git (`runs/`, `checkpoints/`, … already gitignored).
-- Record env id + git hash with every result.
+The app reads `configs/comparison_runs.json`. Charts use 20 episodes of up to 60 seconds. Videos use one episode of up to 30 seconds and stop early after an environment fall. After copying recordings to another computer, refresh the clip index:
 
 ```bash
-# residual around Stand3D (needs stable-baselines3)
-pip install stable-baselines3
-python scripts/train_residual_ppo.py --base-mode spatial --timesteps 100000 --out runs/residual_ppo
+python scripts/record_compare_videos.py --index-only
 ```
+
+To reproduce a tuned baseline:
+
+```bash
+mjpython scripts/run_2d.py --strategy tip --controller cl --render
+python scripts/eval_policy.py --controller tip2d_cl --env WalkingHand-v3 \
+  --conditions nominal friction push --episodes 20 --seed-base 1000
+```
+
+`run_2d.py` and `eval_policy.py` read `configs/baseline_defaults.json` via `tuned_defaults.py`.
+
+## Controllers (classical walk baselines)
+
+Active comparison target: planar `WalkingHand-v3`, 2 walking fingers. Five strategies × OL/CL = 10 tuned controllers.
+
+| Strategy | Controllers | Notes |
+| --- | --- | --- |
+| tip | `tip2d_ol` / `tip2d_cl` | Clocked tip IK |
+| com | `com2d_ol` / `com2d_cl` | Center-of-mass support state machine |
+| cp | `cp2d_ol` / `cp2d_cl` | Raibert / capture-point style |
+| wbc | `wbc2d_ol` / `wbc2d_cl` | Whole-body style walk |
+| force | `force2d_ol` / `force2d_cl` | Height / force walk |
+
+CL uses lean and recover helpers from `Stand2D`. Spatial 3D baselines are not used in this project. Script: `scripts/run_2d.py --strategy tip|com|cp|wbc|force`.
+
+High-level controllers output joint targets. Low-level tracking uses MuJoCo position actuators (`kp=8`, `kv=0.15`).
+
+## Learned controllers in the current comparison
+
+| Checkpoint | Role |
+| --- | --- |
+| `pure_v3s_s1_8r4b` | Pure PPO, before push training, seed 1 |
+| `pure_v3s_s1_9push` | Pure PPO, after push training, seed 1 |
+| `tact_v3s_s0_8r4b` | Tactile PPO, before push training, seed 0 |
+| `tact_v3s_s0_9push` | Tactile PPO, after push training, seed 0 |
+
+These four checkpoints are the current learned comparison set. The older `walk_v1_*` runs are no longer part of the app dataset.
 
 ### PPO training in Docker
 
-The image only has the env libraries (`requirements.txt`); install the training libraries in each new container. On Linux this installs CPU-only torch: the default PyPI (CUDA) build segfaults in Docker on Apple-silicon Macs, and the container has no GPU anyway.
+The image only has the env libraries (`requirements.txt`). Install the training libraries in each new container. On Linux this installs CPU-only torch.
 
 ```bash
 docker compose run --rm -e MUJOCO_GL=osmesa mujoco bash
-pip install -r requirements-train.txt          # ~1 min; once per container
+pip install -r requirements-train.txt
 python scripts/train_ppo.py --config configs/ppo_pure_v3.json --name my_run
 python scripts/eval_policy.py --run runs/my_run
 ```
 
-`runs/` is inside the mounted repo, so models and logs stay on the host after the container exits.
-
-**macOS notes.** If `docker` is not found, Docker Desktop's CLI is in `~/.docker/bin` (add it to `PATH`, or enable it under Docker Desktop → Settings → Advanced). `docker compose up` (the viewer) needs WSLg/X11 and does not work on macOS; for a live viewer run MuJoCo natively with `mjpython`, e.g. `mjpython scripts/view.py models/thing_hand/scene.xml`.
+**macOS notes.** If `docker` is not found, Docker Desktop's CLI is in `~/.docker/bin`. `docker compose up` needs WSLg/X11 and does not work on macOS. For a live viewer run MuJoCo natively with `mjpython`, for example `mjpython scripts/view.py models/thing_hand/scene.xml`.
 
 ## Repository layout
 
@@ -77,22 +103,15 @@ docker/                      MuJoCo 3.17.0 image + viewer
 models/thing_hand/           Thing hand MJCF (planar / spatial / free)
 walking_hand/
   envs/                      Gymnasium ThingHandWalkEnv
-  baseline/
-    stand2d.py               Stand2DController
-    stand3d.py               Stand3DController (+ ResidualPolicyWrapper)
-    walk2d.py                Walk2DController
-    walk3d.py                Walk3DController
-    finger_ik.py             Tip Jacobian IK
-    force_mpc.py             CoM → tip GRFs (3D walk)
-    viewer_markers.py        Optional 3D viewer overlays
-scripts/
-  run_2d.py / run_3d.py      Classical stand/walk eval
-  diagnose_walk.py           Palm desired vs actual + CoM vs support plots
-  train_residual_ppo.py      Residual PPO around Stand3D
-  check_env.py / view.py / render.py
-configs/3d_balance.yaml      Spatial eval defaults
+  baseline/                  Planar walk controllers and tuned_defaults.py
+scripts/                     See scripts/README.md
+configs/baseline_defaults.json
+configs/comparison_runs.json
+report.tex                   IEEE report draft
+report_assets/               Report figures and plotted summary
+runs/                        Local only: comparison data, videos, checkpoints
 roadmap.md                   Plan, phases, env changelog
-CLAUDE.md                    Contributor / agent workflow
+CLAUDE.md / AGENTS.md        Contributor / agent workflow
 ```
 
 ## Gymnasium environments
@@ -101,25 +120,18 @@ CLAUDE.md                    Contributor / agent workflow
 import gymnasium as gym
 import walking_hand  # registers envs
 
-env = gym.make("WalkingHand-v3")                         # planar, finger_config=2 (v1 alias)
-env = gym.make("WalkingHand-v4")                         # spatial (default), 3 fingers (v2 alias)
-env = gym.make("WalkingHandTactile-v4")                   # + fingertip touch
-env = gym.make("WalkingHand-v4", base_mode="spatial", max_episode_steps=3000)
+env = gym.make("WalkingHand-v3")
+env = gym.make("WalkingHand-v4")
+env = gym.make("WalkingHandTactile-v3")
 ```
 
 | | |
 | --- | --- |
-| Action | **9** values in [-1, 1] → position actuators (index/middle/ring × abd, mcp, pip). With `finger_config="2"`, ring actuators are held at the curled pose. 50 Hz (`frame_skip=10` × 2 ms). |
-| Obs v1 | `2n + 10 + n` with `n=9` → **37**: q(9), qd(9), g_palm(3), gyro(3), v_palm(3), height(1), prev_action(9) |
-| Obs v2 | v1 + **7** → **44**: roll/pitch(2), CoM−support xy(2), contact flags(3) |
-| Tactile | + touch channels (`log1p` fingertip forces); `WalkingHandTactile-v2` obs **47** |
-| Reward (v1) | `20·vx + 0.05 alive − 1e-3·Σtorque² − 1e-2·Σ(Δaction)² − 0.1·(1 − upright)` |
-| Reward (v2 extras) | lateral vel, angvel, CoM-lateral, height track, contact, palm-drag (enabled on v2 defaults) |
-| Termination | palm height &lt; 3 cm, or `upright &lt; 0.3` |
-| Truncation default | 1000 steps (20 s); baseline scripts override to **3000** (60 s) |
-| Start | `stand` keyframe + small joint noise |
-
-Useful `gym.make` kwargs: `base_mode`, `finger_config` (`"2"`/`"3"`), `friction_range`, `push_force_range`, `push_axis`, `max_episode_steps`, `render_mode`.
+| Action | 9 values in [-1, 1] mapped to position actuators. With `finger_config="2"`, ring actuators stay curled. 50 Hz. |
+| Obs v1 | 37 values: q(9), qd(9), g_palm(3), gyro(3), v_palm(3), height(1), prev_action(9) |
+| Tactile | Adds transformed fingertip forces |
+| Termination | palm height < 3 cm, or upright < 0.3 |
+| Evaluation horizon | 3000 steps (60 s). Demonstration clips use at most 1500 steps (30 s). |
 
 ```bash
 docker compose run --rm mujoco python -W ignore scripts/check_env.py
@@ -130,7 +142,6 @@ docker compose run --rm mujoco python -W ignore scripts/check_env.py
 - DIP passively coupled at 0.7·PIP.
 - Position actuators stand in for the impedance layer until torque motors land.
 - Palm mass: 0.226 kg (2F) / 0.280 kg (3F).
-- Tall palm (~10 cm) is success; palm-on-floor crouch / drag counts as failure for spatial eval.
 
 ## The Thing hand (`models/thing_hand/`)
 
@@ -144,4 +155,4 @@ docker compose run --rm mujoco python -W ignore scripts/check_env.py
 | `generate_base_variants.py` | derives spatial/free from planar |
 | `check_joints.py` | joint / contact / actuator checks |
 
-Frame: +x walk direction, +y thumb side, +z back of hand. Regenerate planar with `build_hand.py`, then run `generate_base_variants.py`.
+Frame: +x walk direction, +y thumb side, +z back of hand.

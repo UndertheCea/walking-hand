@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import numpy as np
 
-# Planar three-finger stand ctrl (index, middle, ring: abd, mcp, pip each).
+# Planar stand = env Austin fingertip-balance pose (ring curled off floor for 2F).
+# Must match walking_hand.envs.thing_hand_walk.STAND_CTRL / keyframe.
 STAND_CTRL = np.array(
-    [-0.0727, 0.7260, 0.0632, -0.1129, 0.9953, 0.1237, -0.1500, 0.9500, 0.1000],
+    [-0.0696, 0.7723, 0.0860, -0.1107, 1.0872, 0.1367, 0.0000, 1.4500, 1.4000],
     dtype=np.float64,
 )
-# Gravity direction in the palm frame at that stand (pitch ≈ 0.84 rad).
-STAND_G_PALM = np.array([0.7448, 0.0, -0.6673], dtype=np.float64)
+# Gravity direction in the palm frame at that stand (pitch ≈ 0.78 rad).
+STAND_G_PALM = np.array([0.7026, 0.0, -0.7116], dtype=np.float64)
 
 # Actuator ctrlrange (same order as STAND_CTRL).
 CTRL_LO = np.array(
@@ -73,6 +74,14 @@ class Stand2DController:
         self.k_gyro_roll = k_gyro_roll
         self.max_delta = max_delta
         self.nominal_action = ctrl_to_action(self.stand_ctrl)
+        self.env = None
+
+    def set_env(self, env) -> None:
+        """Optional env attach (API-compatible with Stand3DController)."""
+        self.env = env.unwrapped if hasattr(env, "unwrapped") else env
+
+    def reset(self) -> None:
+        return None
 
     def deltas(self, obs: np.ndarray) -> np.ndarray:
         g = np.asarray(obs[_G_PALM], dtype=np.float64)

@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "metrics_version": 10,
+  "episodes_per_condition": 20,
+  "seed_base": 1000,
+  "max_episode_steps": 3000,
+  "video_max_episode_steps": 1500,
+  "video_index": "runs/comparison/video_index.json",
+  "methods": [
+    {
+      "method_id": "tip2d_ol",
+      "label": "TIP 2D OL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/tip2d_ol",
+      "video_dir": "runs/compare_videos/tip2d_ol/videos",
+      "video_config": "runs/compare_videos/tip2d_ol/eval_config.json",
+      "controller": "tip2d_ol",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "tip2d_cl",
+      "label": "TIP 2D CL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/tip2d_cl",
+      "video_dir": "runs/compare_videos/tip2d_cl/videos",
+      "video_config": "runs/compare_videos/tip2d_cl/eval_config.json",
+      "controller": "tip2d_cl",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "com2d_ol",
+      "label": "COM 2D OL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/com2d_ol",
+      "video_dir": "runs/compare_videos/com2d_ol/videos",
+      "video_config": "runs/compare_videos/com2d_ol/eval_config.json",
+      "controller": "com2d_ol",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "com2d_cl",
+      "label": "COM 2D CL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/com2d_cl",
+      "video_dir": "runs/compare_videos/com2d_cl/videos",
+      "video_config": "runs/compare_videos/com2d_cl/eval_config.json",
+      "controller": "com2d_cl",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "cp2d_ol",
+      "label": "CP 2D OL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/cp2d_ol",
+      "video_dir": "runs/compare_videos/cp2d_ol/videos",
+      "video_config": "runs/compare_videos/cp2d_ol/eval_config.json",
+      "controller": "cp2d_ol",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "cp2d_cl",
+      "label": "CP 2D CL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/cp2d_cl",
+      "video_dir": "runs/compare_videos/cp2d_cl/videos",
+      "video_config": "runs/compare_videos/cp2d_cl/eval_config.json",
+      "controller": "cp2d_cl",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "wbc2d_ol",
+      "label": "WBC 2D OL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/wbc2d_ol",
+      "video_dir": "runs/compare_videos/wbc2d_ol/videos",
+      "video_config": "runs/compare_videos/wbc2d_ol/eval_config.json",
+      "controller": "wbc2d_ol",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "wbc2d_cl",
+      "label": "WBC 2D CL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/wbc2d_cl",
+      "video_dir": "runs/compare_videos/wbc2d_cl/videos",
+      "video_config": "runs/compare_videos/wbc2d_cl/eval_config.json",
+      "controller": "wbc2d_cl",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "force2d_ol",
+      "label": "FORCE 2D OL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/force2d_ol",
+      "video_dir": "runs/compare_videos/force2d_ol/videos",
+      "video_config": "runs/compare_videos/force2d_ol/eval_config.json",
+      "controller": "force2d_ol",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "force2d_cl",
+      "label": "FORCE 2D CL",
+      "family": "baseline",
+      "stage": "classical",
+      "training_seed": null,
+      "evaluation_dir": "runs/comparison/evaluations/force2d_cl",
+      "video_dir": "runs/compare_videos/force2d_cl/videos",
+      "video_config": "runs/compare_videos/force2d_cl/eval_config.json",
+      "controller": "force2d_cl",
+      "env_id": "WalkingHand-v3"
+    },
+    {
+      "method_id": "pure_v3s_s1_8r4b",
+      "label": "Pure PPO \u00b7 Before pushes \u00b7 seed 1",
+      "family": "pure",
+      "stage": "pre_push",
+      "training_seed": 1,
+      "evaluation_dir": "runs/comparison/evaluations/pure_v3s_s1_8r4b",
+      "video_dir": "runs/compare_videos/pure_v3s_s1_8r4b/videos",
+      "video_config": "runs/compare_videos/pure_v3s_s1_8r4b/eval_config.json",
+      "controller": "ppo:pure_v3s_s1_8r4b:best_model",
+      "env_id": "WalkingHand-v3",
+      "run_dir": "runs/comparison/checkpoints/pure_v3s_s1_8r4b",
+      "input_sha256": {
+        "config.json": "d328f994cd24589efabb055b9f8a8587dacc9401bf57dfa82be38d2aeddc2117",
+        "best/best_model.zip": "ecf27ef90125e932d7b38a0d6c8fcfe3cfdb2e720fc25bd245d4b97cadf93369",
+        "best/vecnormalize.pkl": "ec56fb82aa9d02f85936a562d98d0565b8a48fcc12fd1bef002d360b1587c84e"
+      }
+    },
+    {
+      "method_id": "pure_v3s_s1_9push",
+      "label": "Pure PPO \u00b7 Push-trained \u00b7 seed 1",
+      "family": "pure",
+      "stage": "push_trained",
+      "training_seed": 1,
+      "evaluation_dir": "runs/comparison/evaluations/pure_v3s_s1_9push",
+      "video_dir": "runs/compare_videos/pure_v3s_s1_9push/videos",
+      "video_config": "runs/compare_videos/pure_v3s_s1_9push/eval_config.json",
+      "controller": "ppo:pure_v3s_s1_9push:best_model",
+      "env_id": "WalkingHand-v3",
+      "run_dir": "runs/comparison/checkpoints/pure_v3s_s1_9push",
+      "input_sha256": {
+        "config.json": "f2ffc21ccb32e369a53f1ba66584e5cdc0d68e7f50278b58f8feff27e96d6f06",
+        "best/best_model.zip": "cbb62f407bf9cb7f97f740836f77158836abd873f32ea48859f292388a9e02fe",
+        "best/vecnormalize.pkl": "60ac7924845ea8bb11febc84879a87f3047863510f6bb4dce6bae2e562c7752d"
+      }
+    },
+    {
+      "method_id": "tact_v3s_s0_8r4b",
+      "label": "Tactile PPO \u00b7 Before pushes \u00b7 seed 0",
+      "family": "tactile",
+      "stage": "pre_push",
+      "training_seed": 0,
+      "evaluation_dir": "runs/comparison/evaluations/tact_v3s_s0_8r4b",
+      "video_dir": "runs/compare_videos/tact_v3s_s0_8r4b/videos",
+      "video_config": "runs/compare_videos/tact_v3s_s0_8r4b/eval_config.json",
+      "controller": "ppo:tact_v3s_s0_8r4b:best_model",
+      "env_id": "WalkingHandTactile-v3",
+      "run_dir": "runs/comparison/checkpoints/tact_v3s_s0_8r4b",
+      "input_sha256": {
+        "config.json": "6c2890ce51541d05dfe5a289a2fbe0bf5ae05b38810925a57af2b8e722a6aad5",
+        "best/best_model.zip": "b78f18dbe1f39de803e7eb016962499cb0d57bdef4635113c171f3e158144c22",
+        "best/vecnormalize.pkl": "a1485af06e22091dcaccc00890b0db544e34e473420b33ff3fddb9fece05a7ad"
+      }
+    },
+    {
+      "method_id": "tact_v3s_s0_9push",
+      "label": "Tactile PPO \u00b7 Push-trained \u00b7 seed 0",
+      "family": "tactile",
+      "stage": "push_trained",
+      "training_seed": 0,
+      "evaluation_dir": "runs/comparison/evaluations/tact_v3s_s0_9push",
+      "video_dir": "runs/compare_videos/tact_v3s_s0_9push/videos",
+      "video_config": "runs/compare_videos/tact_v3s_s0_9push/eval_config.json",
+      "controller": "ppo:tact_v3s_s0_9push:best_model",
+      "env_id": "WalkingHandTactile-v3",
+      "run_dir": "runs/comparison/checkpoints/tact_v3s_s0_9push",
+      "input_sha256": {
+        "config.json": "36e91a480d2bd7bbc4be8e19325ed46cc31a7390f2224364ce564739dd330600",
+        "best/best_model.zip": "8f47b29073578f9365910013ce2e34a047b8be31ebfc4b3280b8dfa15a3904dd",
+        "best/vecnormalize.pkl": "ef7b926fdfd2a88f5b4c7e89725bc767bcacae1b8a838a09266be62daab97a3d"
+      }
+    }
+  ]
+}

@@ -1,38 +1,63 @@
-"""Classical baseline controllers (ready for RL comparison).
-
-Naming note: Python class names cannot start with a digit, so these are
-``Stand2DController`` / ``Walk2DController`` / ``Stand3DController`` /
-``Walk3DController`` (same meaning as 2DStand / 2DWalk / 3DStand / 3DWalk).
+"""Classical planar walk baselines (tip / com / cp / wbc / force).
 
 Modules
 -------
-stand2d.py         Stand2DController + shared joint limits / stand pose
-stand3d.py         Stand3DController (+ ResidualPolicyWrapper for residual PPO)
-walk2d.py          Walk2DController (elevated IK)
-walk3d.py          Walk3DController (force-MPC + Bézier)
-finger_ik.py       Finger tip Jacobian IK
-force_mpc.py       CoM → tip GRF allocation for 3D walk
-viewer_markers.py  Optional MuJoCo viewer overlays
+stand2d.py           Stand2D lean helper + joint limits / stand pose
+stand3d.py           Stand3D (still imported by shared walk modules / residual PPO)
+gait_core.py         Shared phase / tip targets / IK clamp
+tip_walk.py          Clocked tip-IK walk
+com_fsm_walk.py      CoM-in-support FSM + foothold tip IK
+raibert_walk.py      Raibert / capture-point foothold walk
+wbc_walk.py          Least-squares tip+CoM velocity WBC
+height_force_walk.py Force-MPC / tip-IK with palm-height priority (planar)
+finger_ik.py         Finger tip Jacobian IK
+force_mpc.py         CoM → tip GRF helpers
+tuned_defaults.py    Load ``configs/baseline_defaults.json``
 
-Scripts: ``run_2d.py`` → planar pair; ``run_3d.py`` → spatial pair.
-Low-level tracking: MuJoCo position actuators (deferred explicit impedance).
+Script: ``scripts/run_2d.py --strategy tip|com|cp|wbc|force``.
 """
 
 from walking_hand.baseline.stand2d import Stand2DController, STAND_CTRL, ctrl_to_action
 from walking_hand.baseline.stand3d import Stand3DController, Stand3DGains, ResidualPolicyWrapper
 from walking_hand.baseline.force_mpc import ForceMPCGains
-from walking_hand.baseline.walk2d import Walk2DController
-from walking_hand.baseline.walk3d import Walk3DController
+from walking_hand.baseline.tip_walk import (
+    ClosedLoopTipWalk2D,
+    OpenLoopTipWalk2D,
+)
+from walking_hand.baseline.com_fsm_walk import (
+    ClosedLoopComFsmWalk2D,
+    OpenLoopComFsmWalk2D,
+)
+from walking_hand.baseline.raibert_walk import (
+    ClosedLoopRaibertWalk2D,
+    OpenLoopRaibertWalk2D,
+)
+from walking_hand.baseline.wbc_walk import (
+    ClosedLoopWBCWalk2D,
+    OpenLoopWBCWalk2D,
+)
+from walking_hand.baseline.height_force_walk import (
+    HeightForceWalk2D,
+    height_force_gains,
+)
 from walking_hand.baseline.finger_ik import FingerIK
 
 __all__ = [
     "Stand2DController",
-    "Walk2DController",
     "Stand3DController",
-    "Walk3DController",
     "Stand3DGains",
-    "ForceMPCGains",
     "ResidualPolicyWrapper",
+    "OpenLoopTipWalk2D",
+    "ClosedLoopTipWalk2D",
+    "OpenLoopComFsmWalk2D",
+    "ClosedLoopComFsmWalk2D",
+    "OpenLoopRaibertWalk2D",
+    "ClosedLoopRaibertWalk2D",
+    "OpenLoopWBCWalk2D",
+    "ClosedLoopWBCWalk2D",
+    "HeightForceWalk2D",
+    "height_force_gains",
+    "ForceMPCGains",
     "FingerIK",
     "STAND_CTRL",
     "ctrl_to_action",
