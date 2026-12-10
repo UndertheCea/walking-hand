@@ -28,7 +28,7 @@ streamlit run scripts/compare_app.py
 ```
 
 - **1. Overview** — method checkboxes (left) + Nominal / Friction / Push charts  
-- **2. Videos** — plays mp4s that match the selected condition/level (no silent fallback to nominal)
+- **2. Videos** — plays all methods at once for the selected condition/level (no silent fallback to nominal)
 
 Condition-matched clips:
 

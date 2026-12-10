@@ -410,11 +410,15 @@ def render_overview_session(methods: dict[str, MethodRun], all_df: pd.DataFrame)
             render_condition_charts(rdf, "push", missing, methods)
 
 
+def _ordered_method_ids(methods: dict[str, MethodRun]) -> list[str]:
+    return sorted(methods.keys(), key=lambda m: (methods[m].family != "baseline", methods[m].label))
+
+
 def render_videos_session(methods: dict[str, MethodRun], all_df: pd.DataFrame) -> None:
-    """Session 2: pick condition + methods and play matching clips (no cross-condition reuse)."""
+    """Session 2: play every method's matching clip for the selected condition/level."""
     st.markdown(
-        "Videos are looked up by **condition + level**. "
-        "If missing, record them with `python scripts/record_compare_videos.py`."
+        "All methods play together for the selected **condition + level**. "
+        "If a clip is missing, record it with `python scripts/record_compare_videos.py`."
     )
 
     condition = st.radio(
@@ -437,54 +441,53 @@ def render_videos_session(methods: dict[str, MethodRun], all_df: pd.DataFrame) -
         level = st.selectbox(
             f"{condition.capitalize()} level",
             options=values,
-            key="video_session_level",
+            key=f"video_session_level_{condition}",
             format_func=lambda v: f"µ = {v:g}" if condition == "friction" else f"{v:g} N",
         )
         tag = f"µ = {level:g}" if condition == "friction" else f"push = {level:g} N"
         st.caption(f"Only plays mp4s named for **{tag}** — will not fall back to nominal.")
 
-    method_ids = list(methods.keys())
-    n = st.slider("Video columns", min_value=1, max_value=min(3, len(method_ids)), value=min(2, len(method_ids)))
-    picks: list[str] = []
-    pick_cols = st.columns(n)
-    for i in range(n):
-        with pick_cols[i]:
-            picks.append(
-                st.selectbox(
-                    f"Method {i + 1}",
-                    options=method_ids,
-                    index=min(i, len(method_ids) - 1),
-                    format_func=lambda mid: methods[mid].label,
-                    key=f"video_session_slot_{i}",
-                )
-            )
+    method_ids = _ordered_method_ids(methods)
+    st.caption(f"Showing all {len(method_ids)} methods. Clips start together, muted.")
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 0.6rem; }
+        div[data-testid="stVideo"] video { max-height: 220px; object-fit: contain; background: #111; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
     missing_any = False
-    vcols = st.columns(n)
-    for i, mid in enumerate(picks):
-        method = methods[mid]
-        path = resolve_video(method, condition, level)
-        with vcols[i]:
-            st.markdown(f"**{method.label}**")
-            if condition == "nominal":
-                st.caption("Requested: nominal · no push")
-            elif level is not None:
-                tag = f"µ={level:g}" if condition == "friction" else f"push={level:g} N"
-                st.caption(f"Requested: {condition} @ {tag}")
-                if rdf is not None:
-                    row = rdf[(rdf["method_id"] == mid) & (rdf["value"] == level)]
-                    if not row.empty and pd.notna(row.iloc[0].get("distance_m_mean")):
-                        st.caption(f"Eval distance = {float(row.iloc[0]['distance_m_mean']):.3f} m")
+    n_cols = 4
+    for start in range(0, len(method_ids), n_cols):
+        row_ids = method_ids[start : start + n_cols]
+        vcols = st.columns(n_cols)
+        for col, mid in zip(vcols, row_ids):
+            method = methods[mid]
+            path = resolve_video(method, condition, level)
+            with col:
+                st.markdown(f"**{method.label}**")
+                if condition == "nominal":
+                    st.caption("Requested: nominal · no push")
+                elif level is not None:
+                    tag = f"µ={level:g}" if condition == "friction" else f"push={level:g} N"
+                    st.caption(f"Requested: {condition} @ {tag}")
+                    if rdf is not None:
+                        row = rdf[(rdf["method_id"] == mid) & (rdf["value"] == level)]
+                        if not row.empty and pd.notna(row.iloc[0].get("distance_m_mean")):
+                            st.caption(f"Eval distance = {float(row.iloc[0]['distance_m_mean']):.3f} m")
 
-            if path is None:
-                missing_any = True
-                st.error(
-                    "No matching video on disk for this setting. "
-                    "Run: `python scripts/record_compare_videos.py`"
-                )
-            else:
-                st.video(str(path))
-                st.caption(_video_meta(path))
+                if path is None:
+                    missing_any = True
+                    st.error(
+                        "No matching video on disk for this setting. "
+                        "Run: `python scripts/record_compare_videos.py`"
+                    )
+                else:
+                    st.video(str(path), autoplay=True, muted=True, loop=True)
+                    st.caption(_video_meta(path))
 
     if missing_any:
         st.info(
