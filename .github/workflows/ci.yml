@@ -35,6 +35,18 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}
         run: python -W ignore scripts/check_env.py
 
+  docs:
+    name: Docs rules (CLAUDE.md rules 1 and 5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check roadmap.md and CLAUDE.md
+        run: python scripts/check_docs.py
+
   env-guard:
     name: Env change rules (CLAUDE.md rule 3)
     if: github.event_name == 'pull_request'
