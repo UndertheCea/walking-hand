@@ -1,8 +1,8 @@
 """Walking Hand: Gymnasium environments for the Thing hand.
 
 Importing this package registers:
-    WalkingHand-v3 / WalkingHandTactile-v3   planar (locked); classical: run_2d / Stand2D+TipWalk2D
-    WalkingHand-v4 / WalkingHandTactile-v4   spatial (unlocked y+yaw); run_3d / Stand3D+TipWalk3D
+    WalkingHand-v3 / WalkingHandTactile-v3   planar (locked); classical: run_2d / Stand2D+Walk2D
+    WalkingHand-v4 / WalkingHandTactile-v4   spatial (unlocked y+yaw); run_3d / Stand3D+Walk3D
     WalkingHand-v1 / WalkingHandTactile-v1   aliases of v3 (pre-pitch-fix id)
     WalkingHand-v0 / WalkingHandTactile-v0   aliases of v3
     WalkingHand-v2 / WalkingHandTactile-v2   aliases of v4

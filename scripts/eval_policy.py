@@ -28,7 +28,7 @@ Conditions (--conditions, default: all three):
     friction   floor friction in FRICTIONS, including values outside the training range
     push       pushes of fixed magnitude PUSHES (N) every 3-5 s for 0.1 s, nominal friction
 
-Metrics (METRICS_VERSION 9; definitions also in roadmap.md, Phase 4):
+Metrics (METRICS_VERSION 10; definitions also in roadmap.md, Phase 4):
     fall           episode terminated by the env; end_reason says which rule
                    (upright = palm tilted past min_upright, palm_height = palm below min_palm_height)
     distance       forward x travel of the base over the episode (m); speed = distance / duration
@@ -44,8 +44,9 @@ Metrics (METRICS_VERSION 9; definitions also in roadmap.md, Phase 4):
                    controller that really balances on its fingertips should be near 0.
     walking rules  (rl_common.GaitTracker, the same code as the training guard; contact = floor normal
                    force > 1 mN on a body)
-                   R1 no flight: flight_violations = gaps of more than 1 control step with no
-                      walking fingertip on the floor; no_tip_contact_frac, max_flight_s
+                   R1 no flight: flight_violations = control steps that start a gap with no
+                      walking fingertip on the floor (any gap, even 1 step); no_tip_contact_frac,
+                      max_flight_s
                    R2 alternation: a step = a walking fingertip touching down after >= 3 steps
                       (0.06 s) off; alternation_repeat_frac = share of consecutive steps by the
                       same finger; steps_per_s
@@ -55,7 +56,10 @@ Metrics (METRICS_VERSION 9; definitions also in roadmap.md, Phase 4):
                    R5 no tapping: short_recontacts_per_s = fingertip re-contacts after < 0.06 s
                       off the floor; r5_ok = at most 0.1 per s (an occasional bounce passes,
                       systematic tapping does not)
-                   walk_rules_ok = r1_ok .. r5_ok all true for the whole episode
+                   R6 balanced stance: tip_load_share_<finger> = share of the fingertip floor
+                      load (force x time); r6_ok = min_tip_load_share >= 0.6 / n walking fingers
+                      (2 fingers: 30%)
+                   walk_rules_ok = r1_ok .. r6_ok all true for the whole episode
     push recovery  pushes every 3-5 s so 2 s windows never overlap; on a planar base pushes are
                    along +/-x (--push-axis auto). Per push: survived = no termination within
                    2 s after it ends (main metric); peak palm-height / upright drop in that
@@ -93,6 +97,10 @@ Metrics changelog (bump METRICS_VERSION on any change; results of different vers
     v9  2026-12-07  R5 tolerance: r5_ok when short re-contacts <= 0.1 per s (was: none). The
                     alternating walk policy had 0.016-0.25 per s (single bounces); the skating
                     policy 33 per s
+    v10 2026-12-09  R1 strict: any control step with no walking fingertip on the floor is a
+                    flight (was: gaps of 2+ steps). Added R6 balanced stance (min_tip_load_share,
+                    r6_ok) to walk_rules_ok. Every v3 8r4b policy passed v9 while standing on one
+                    finger (other finger 3-10% of the load) with 23-84 one-step hops per 30 s
 
 Every condition value uses the same episode seeds (--seed-base + 0..N-1), so
 controllers are compared on identical initial states and push timings.
@@ -115,7 +123,7 @@ import time
 from pathlib import Path
 
 import rl_common  # noqa: F401  (puts the repo root on sys.path; must come first)
-from rl_common import (FLIGHT_TOL, MIN_SWING, REPO_ROOT, GaitTracker, HoldPolicy, PPOPolicy, RandomPolicy,
+from rl_common import (FLIGHT_TOL, MIN_SWING, REPO_ROOT, GaitTracker, stance_min_share, HoldPolicy, PPOPolicy, RandomPolicy,
                        base_joint_ids, base_limit_state, find_model, json_ready, load_json, make_env, provenance,
                        run_residual_base, save_json)
 
@@ -133,7 +141,7 @@ NOMINAL_WINDOW_STRIDE_S = 0.5  # stride of the matching no-push windows used as 
 CONTACT_THRESHOLD = 1e-3     # N; a fingertip counts as in contact above this force (touch and slip alike)
 SLIP_SPEED_MAX = 0.01        # m/s; R4 passes when the mean sliding speed of fingertips in contact is at most this
 RECONTACT_RATE_MAX = 0.1     # per s; R5 passes at or below this rate of short re-contacts (an occasional bounce)
-METRICS_VERSION = 9         # bump whenever a metric definition changes; results of different versions never merge
+METRICS_VERSION = 10        # bump whenever a metric definition changes; results of different versions never merge
 
 
 # --------------------------------------------------------------------------- controllers
@@ -268,8 +276,45 @@ class _FactoryController:
         return self._call(obs, env)
 
 
+# --------------------------------------------------------------------------- video camera
+class TrackingCamera:
+    """Offscreen renderer whose camera follows the palm, so a walking hand stays in view.
+
+    The env's own render() uses the scene's fixed free camera, and the hand leaves the frame after
+    ~15 s of walking. This is eval tooling only: it renders the same model and data, the env is
+    unchanged. azimuth 90 = side view (the hand walks left to right along +x).
+    """
+
+    def __init__(self, width=640, height=480, distance=0.35, azimuth=90.0, elevation=-15.0):
+        self.size = (height, width)
+        self.distance, self.azimuth, self.elevation = distance, azimuth, elevation
+        self.renderer = None
+        self.cam = None
+
+    def __call__(self, env):
+        import mujoco
+
+        u = env.unwrapped
+        if self.renderer is None:
+            m = u.model
+            m.vis.global_.offwidth = max(m.vis.global_.offwidth, self.size[1])
+            m.vis.global_.offheight = max(m.vis.global_.offheight, self.size[0])
+            self.renderer = mujoco.Renderer(m, *self.size)
+            self.cam = mujoco.MjvCamera()
+            self.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            self.cam.trackbodyid = int(u.palm_id)
+            self.cam.distance, self.cam.azimuth, self.cam.elevation = self.distance, self.azimuth, self.elevation
+        self.renderer.update_scene(u.data, camera=self.cam)
+        return self.renderer.render()
+
+    def close(self):
+        if self.renderer is not None:
+            self.renderer.close()
+            self.renderer = None
+
+
 # --------------------------------------------------------------------------- one episode
-def run_episode(env, ctrl, seed, reset_options=None, frames=None):
+def run_episode(env, ctrl, seed, reset_options=None, frames=None, camera=None):
     import numpy as np
 
     u = env.unwrapped
@@ -286,6 +331,7 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
     g_noflight, g_flights, g_maxflight, g_steps, g_repeats, g_nontip_steps = 0, 0, 0, 0, 0, 0
     g_nontip_force, g_total_force = 0.0, 0.0
     g_recontacts = 0
+    g_tip_load = np.zeros(len(gait.walk_bodies))
 
     obs, info = env.reset(seed=seed, options=reset_options or {})
     ctrl.reset(env)
@@ -297,8 +343,9 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
     slip_steps = np.zeros(len(tip_ids))
     contact_steps = np.zeros(len(tip_ids))
     terminated = truncated = False
+    grab = camera if camera is not None else (lambda e: e.render())
     if frames is not None:
-        frames.append(env.render())
+        frames.append(grab(env))
 
     while not (terminated or truncated):
         action = ctrl.act(obs, env)
@@ -327,10 +374,11 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
         g_repeats += gs["repeat"]
         g_nontip_steps += gs["nontip"]
         g_recontacts += gs["short_recontacts"]
+        g_tip_load += gs["tip_force"]
         g_nontip_force += gs["nontip_force"]
         g_total_force += gs["total_force"]
         if frames is not None:
-            frames.append(env.render())
+            frames.append(grab(env))
 
     steps = len(vs)
     distance = xs[-1] - x0
@@ -368,7 +416,12 @@ def run_episode(env, ctrl, seed, reset_options=None, frames=None):
            for k, n in enumerate(tip_names)},
         "friction": float(info["friction"]),
     }
-    ep["walk_rules_ok"] = all(ep[f"r{i}_ok"] for i in range(1, 6))
+    shares = g_tip_load / g_tip_load.sum() if g_tip_load.sum() > 0 else np.zeros_like(g_tip_load)
+    for k, n in enumerate(gait.names):
+        ep[f"tip_load_share_{n}"] = float(shares[k])
+    ep["min_tip_load_share"] = float(shares.min()) if len(shares) else 0.0
+    ep["r6_ok"] = bool(ep["min_tip_load_share"] >= stance_min_share(len(gait.walk_bodies)))
+    ep["walk_rules_ok"] = all(ep[f"r{i}_ok"] for i in range(1, 7))
     pushes = analyse_pushes(np.array(pushing, dtype=bool), heights, uprights, dt, steps, bool(terminated))
     ep["nominal_window_height_drop_m"], ep["nominal_window_upright_drop"] = nominal_window_drops(
         heights, uprights, dt, int(np.sum(pushing)))
@@ -533,7 +586,8 @@ SUMMARY_METRICS = ["fell", "distance_m", "mean_speed_mps", "slip_total_m", "slip
                    "mean_palm_height_m", "min_palm_height_m", "palm_drag_frac", "base_limit_frac",
                    "base_limit_torque_mean_Nm", "push_survival_rate", "walk_rules_ok", "flight_violations",
                    "no_tip_contact_frac", "steps_per_s", "alternation_repeat_frac", "nontip_load_frac",
-                   "short_recontacts_per_s", "r1_ok", "r2_ok", "r3_ok", "r4_ok", "r5_ok"]
+                   "short_recontacts_per_s", "min_tip_load_share", "r1_ok", "r2_ok", "r3_ok", "r4_ok", "r5_ok",
+                   "r6_ok"]
 END_REASONS = ["upright", "palm_height", "roll", "pitch", "other"]
 
 
@@ -680,6 +734,8 @@ def main():
                          " does nothing, and horizontal (random xy) otherwise")
     ap.add_argument("--video", type=int, default=0,
                     help="record this many nominal episodes; also one episode per friction and push value")
+    ap.add_argument("--camera", default="track", choices=["track", "fixed"],
+                    help="video camera: track = follows the palm (side view); fixed = the scene's default camera")
     ap.add_argument("--out", default=None)
     ap.add_argument("--fresh", action="store_true",
                     help="discard results already in the output folder instead of merging with them")
@@ -710,6 +766,7 @@ def main():
         "stochastic": args.stochastic, "contact_threshold_N": CONTACT_THRESHOLD,
         "metrics_version": METRICS_VERSION, "flight_tol_steps": FLIGHT_TOL, "min_swing_steps": MIN_SWING,
         "slip_speed_max": SLIP_SPEED_MAX, "recontact_rate_max": RECONTACT_RATE_MAX,
+        "stance_share": "0.6 / n_fingers",
     })
     kept_rows, kept_push = [], []
     cfg_path = out_dir / "eval_config.json"
@@ -751,10 +808,12 @@ def main():
                 venv = None
         if venv is None:
             n_video = 0
+        camera = TrackingCamera() if (n_video and args.camera == "track") else None
         for i, seed in enumerate(seeds):
             record = i < n_video
             frames = [] if record else None
-            ep, pushes = run_episode(venv if record else env, ctrl, seed, reset_opts, frames)
+            ep, pushes = run_episode(venv if record else env, ctrl, seed, reset_opts, frames,
+                                     camera=camera if record else None)
             tag = {"controller": label, "env_id": env_id, "condition": cond,
                    "value": "" if value is None else value, "seed": seed}
             rows.append({**tag, **ep})

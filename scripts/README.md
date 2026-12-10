@@ -5,7 +5,7 @@
 | Script | Purpose |
 | --- | --- |
 | `run_2d.py` | Watch / smoke planar walk (`--strategy tip\|com\|cp\|wbc\|force`) |
-| `eval_policy.py` | Fair eval (metrics v9), CSV + optional videos |
+| `eval_policy.py` | Fair eval (metrics v10), CSV + optional videos |
 | `run_baseline_robustness.py` | Batch baseline nominal+friction+push at **20 eps** (fair vs PPO) |
 | `record_compare_videos.py` | 1-ep videos per condition → `runs/compare_videos/` |
 | `compare_app.py` | Streamlit: Overview charts + Videos sessions |

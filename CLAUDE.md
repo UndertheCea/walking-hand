@@ -4,7 +4,7 @@ Read this before doing any work in this repo. These rules apply to every contrib
 
 ## Project in one paragraph
 
-A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. **Active classical baselines** are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. Compare vs PPO with `scripts/eval_policy.py` and `scripts/compare_app.py`. Plan/status: `roadmap.md`. Setup: `README.md` (“What’s new for teammates”).
+A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Current envs: planar 2-finger `WalkingHand-v3` and spatial 3-finger `WalkingHand-v4` (old ids `v1`/`v2` are aliases). Active classical baselines are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. Compare vs PPO with `scripts/eval_policy.py` and `scripts/compare_app.py`. Plan, status, and env changelog: `roadmap.md`. Setup: `README.md`.
 
 ## Rules
 
@@ -13,6 +13,21 @@ A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. **Acti
 - Before starting, read `roadmap.md`, including the **Env changelog**, so you know the current env version and open decisions.
 - When you finish or change work, update `roadmap.md` in the same branch: tick checkboxes, add tasks, record decisions. Keep entries short and factual.
 - Do not delete other people’s tasks or notes. If something looks wrong, add a note instead.
+
+**How to write `roadmap.md`** (required; reviewers ask for a rewrite if an edit breaks these):
+
+The roadmap is a **status board, not a diary.** A teammate should see in two minutes what is done, what was decided, and what is next.
+
+- Keep the structure: Current status → Key decisions → Open decisions → Phases (Done / Open / Next) → reference tables and changelogs.
+- **Update in place.** Change the status row, tick the box, replace the result. Do not append dated "Update ..." blocks or run-by-run stories.
+- **Decisions** get one row in the Key decisions table: date, decision, one-line reason.
+- **Results:** only the current best result per milestone, as one table row or one line. Training curves, failed runs, contact counts and debugging go in the PR description or the run folder, not here.
+- **No caveats** unless they change what someone should do next.
+- One fact per bullet, one line if possible, two at most. No semicolon chains, no `(1) (2)` lists inside a bullet, no nested parentheses.
+- Plain words first, code names only where someone needs to find the code.
+- Compared numbers go in a table. Next steps go in a numbered list, one action each.
+- Absolute dates only (2026-12-08), never "today" or "yesterday".
+- A rule that everyone must follow goes in `CLAUDE.md` (rule 5), not in the roadmap.
 
 ### 2. Never push to `main`
 
@@ -47,6 +62,35 @@ Rules for env changes:
 - Record env id (e.g. `WalkingHand-v2`) and the `main` / branch git hash with every saved model and results file.
 - Pure RL and tactile RL must always be compared on the same env version with the same settings.
 
+### 5. Project rules for every controller
+
+These hold for classical, pure RL and tactile RL alike. Changing one is a team decision: record it in the roadmap's Key decisions table.
+
+**Balance on the fingertips.** No base rotation joint may hold the hand up. `base_limit_frac` must be about 0 in nominal eval.
+
+**What counts as walking.** Rules R1–R6, defined once in `scripts/rl_common.py` (`GaitTracker`) and used by both training and eval. Contact means floor force above 1 mN.
+
+| Rule | Meaning | Eval threshold |
+| --- | --- | --- |
+| R1 no flight | At least one walking fingertip is on the floor. | No gap at all: 0 control steps (0.02 s each) with no fingertip down. |
+| R2 alternation | The same finger never takes two steps in a row. A step is a touchdown after ≥ 0.06 s in the air. | No repeats. |
+| R3 fingertips only | No other part of the hand touches the floor. | Zero non-fingertip load. |
+| R4 no sliding | A fingertip on the floor does not slide. | Mean sliding speed ≤ 1 cm/s. |
+| R5 no tapping | A lifted fingertip stays up at least 0.06 s. | ≤ 0.1 short re-contacts per second. |
+| R6 balanced stance | Every walking fingertip carries its share of the weight, not one finger with the other only dabbing. | Each fingertip carries ≥ 0.6 / n of the fingertip load: 30% with 2 fingers, 20% with 3. |
+
+`walk_rules_ok` is true only if all six pass.
+
+**Fair comparison.**
+
+- Pure and tactile RL use the same config file, step budget, seeds, randomization and env version. Only the observation differs.
+- Training-side wrappers (training guard, residual actions) are part of the config and must be identical for both.
+- Always report fall rate together with `walk_rules_ok`. A policy can avoid falling by breaking the rules.
+
+**Eval metrics.** Any change to what `scripts/eval_policy.py` measures bumps `METRICS_VERSION` and adds a row to the roadmap's Eval metrics changelog. Results from different versions are never mixed.
+
+**Models.** `runs/` is not in git. Keep a copy of every model named in the roadmap outside the repo.
+
 ## Classical baseline (do not regress without reason)
 
 | Script | Env | Controllers |
@@ -62,12 +106,14 @@ Params: `configs/baseline_defaults.json` via `tuned_defaults.py`. Modules: `tip_
 | --- | --- | --- |
 | `ci.yml`, job **Model and env checks** | every PR and push to `main` | installs deps, byte-compiles, `check_joints.py`, `check_env.py` |
 | `ci.yml`, job **Env change rules** | every PR | if env files changed: title must start with `[ENV]`, `roadmap.md` changed, no training mix-in |
+| `ci.yml`, job **Docs rules** | every PR and push to `main` | `scripts/check_docs.py`: roadmap structure and style (rule 1); metrics version, env ids and walking-rule thresholds in the docs match the code (rules 3 and 5) |
 | `docker.yml` | PRs/pushes touching Docker/requirements | builds image and runs env checks offscreen |
 | `delete-merged-branch.yml` | PR merged | deletes the PR branch |
 
 ```bash
 docker compose run --rm -w /workspace/models/thing_hand mujoco python check_joints.py
 docker compose run --rm mujoco python -W ignore scripts/check_env.py
+python scripts/check_docs.py   # no Docker needed
 ```
 
 ## Working in the repo
