@@ -105,12 +105,14 @@ Modules live under `walking_hand/baseline/` (`stand2d.py`, `stand3d.py`, `walk2d
 | --- | --- | --- |
 | `ci.yml`, job **Model and env checks** | every PR and push to `main` | installs deps, byte-compiles, `check_joints.py`, `check_env.py` |
 | `ci.yml`, job **Env change rules** | every PR | if env files changed: title must start with `[ENV]`, `roadmap.md` changed, no training mix-in |
+| `ci.yml`, job **Docs rules** | every PR and push to `main` | `scripts/check_docs.py`: roadmap structure and style (rule 1); metrics version, env ids and walking-rule thresholds in the docs match the code (rules 3 and 5) |
 | `docker.yml` | PRs/pushes touching Docker/requirements | builds image and runs env checks offscreen |
 | `delete-merged-branch.yml` | PR merged | deletes the PR branch |
 
 ```bash
 docker compose run --rm -w /workspace/models/thing_hand mujoco python check_joints.py
 docker compose run --rm mujoco python -W ignore scripts/check_env.py
+python scripts/check_docs.py   # no Docker needed
 ```
 
 ## Working in the repo
