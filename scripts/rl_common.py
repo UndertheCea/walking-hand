@@ -289,6 +289,14 @@ def _guard_class():
         slip_excess_penalty / slip_excess_threshold (m/s): R4 hinge, reward -= slip_excess_penalty x
             sum over tips of max(0, sliding speed - threshold) per step, on top of slip_penalty. The
             linear slip_penalty stopped reducing in-contact sliding at ~1.4 cm/s (R4 limit 1 cm/s).
+        stance_penalty / stance_window (control steps): R6, after the first stance_window steps,
+            reward -= stance_penalty x max(0, m - s) / m per step, where s = smallest fingertip share of
+            the fingertip floor load over the last stance_window steps and m = stance_min_share(n).
+            Standing on one finger costs the full stance_penalty (2026-12-09: all v3 policies did).
+        flight_tol (control steps, None = FLIGHT_TOL) / flight_penalty: R1 ends the episode after more
+            than flight_tol steps with no walking fingertip down; every such step costs flight_penalty.
+            With FLIGHT_TOL 0 a from-scratch policy's exploration noise lifts both tips for one step
+            within 1-3 steps of reset (2026-12-09), so early stages use flight_tol 1 plus the penalty.
         stall_penalty / stall_speed (m/s) / stall_window (control steps): after the first stall_window
             steps of an episode, reward -= stall_penalty whenever the mean forward speed over the last
             stall_window steps is below stall_speed. With stall_penalty = alive_bonus, standing still
@@ -304,7 +312,8 @@ def _guard_class():
         def __init__(self, env, mode="terminate", penalty=1.0, palm_drag=True, flight="terminate",
                      nontip="terminate", alternation="penalty", alternation_penalty=1.0, forward_speed_cap=0.0,
                      overspeed="cap", slip_penalty=0.0, recontact_penalty=0.0, stall_penalty=0.0,
-                     stall_speed=0.01, stall_window=50, slip_excess_penalty=0.0, slip_excess_threshold=0.008):
+                     stall_speed=0.01, stall_window=50, slip_excess_penalty=0.0, slip_excess_threshold=0.008,
+                     stance_penalty=0.0, stance_window=50, flight_tol=None, flight_penalty=0.0):
             super().__init__(env)
             for name, val, ok in (("mode", mode, ("terminate", "penalty", "off")),
                                   ("flight", flight, ("terminate", "off")), ("nontip", nontip, ("terminate", "off")),
@@ -324,14 +333,22 @@ def _guard_class():
             self.slip_excess_penalty = float(slip_excess_penalty)
             self.slip_excess_threshold = float(slip_excess_threshold)
             self.vx_hist = []
+            self.stance_penalty, self.stance_window = float(stance_penalty), int(stance_window)
+            self.force_hist = []
+            # R1 in training: end the episode after more than flight_tol no-contact steps (None = FLIGHT_TOL,
+            # the eval rule) and charge flight_penalty for every no-contact step
+            self.flight_tol = FLIGHT_TOL if flight_tol is None else int(flight_tol)
+            self.flight_penalty = float(flight_penalty)
             self.joint_ids = base_joint_ids(env.unwrapped)
             self.tilt_adrs = base_tilt_adrs(env.unwrapped)  # v3/v4: no base limits, so check the angle
             self.gait = GaitTracker(env.unwrapped)
+            self.stance_min = stance_min_share(len(self.gait.walk_bodies))
 
         def reset(self, **kwargs):
             out = self.env.reset(**kwargs)
             self.gait.reset()
             self.vx_hist = []
+            self.force_hist = []
             return out
 
         def step(self, action):
@@ -371,6 +388,15 @@ def _guard_class():
                 excess = sum(max(0.0, v - self.slip_excess_threshold) for v in g["slip_speed"])
                 info["gait_slip_excess"] = excess
                 reward -= self.slip_excess_penalty * excess
+            info["stance_share"] = None
+            if self.stance_penalty > 0:                                            # R6 balanced stance
+                self.force_hist.append(g["tip_force"])
+                if len(self.force_hist) > self.stance_window:
+                    self.force_hist.pop(0)
+                    tot = [sum(col) for col in zip(*self.force_hist)]
+                    share = min(tot) / sum(tot) if sum(tot) > 0 else 0.0
+                    info["stance_share"] = share
+                    reward -= self.stance_penalty * max(0.0, self.stance_min - share) / self.stance_min
             info["stalled"] = False
             if self.stall_penalty > 0:                                             # no standing still
                 self.vx_hist.append(vx)
@@ -379,7 +405,9 @@ def _guard_class():
                     info["stalled"] = sum(self.vx_hist) / self.stall_window < self.stall_speed
                     if info["stalled"]:
                         reward -= self.stall_penalty
-            if self.flight == "terminate" and g["flight"] and not terminated:      # R1
+            if g["flight_run"] > 0:                                                # R1 penalty per gap step
+                reward -= self.flight_penalty
+            if self.flight == "terminate" and g["flight_run"] > self.flight_tol and not terminated:  # R1
                 terminated = True
                 info["guard_end"] = "flight"
             if self.nontip == "terminate" and g["nontip"] and not terminated:      # R3
@@ -500,8 +528,16 @@ def ResidualAction(env, scale, base="reset"):  # noqa: N802
 
 # --------------------------------------------------------------------------- walking rules (R1-R3)
 CONTACT_N = 1e-3      # N; a body touches the floor when its floor contacts carry more normal force than this
-FLIGHT_TOL = 1        # R1: allowed control steps with no walking fingertip on the floor (1 step = numerical chatter)
+FLIGHT_TOL = 0        # R1: allowed control steps with no walking fingertip on the floor. Was 1 (numerical chatter)
+                      # until 2026-12-09: every v3 policy then hopped through 23-84 one-step gaps per 30 s.
 MIN_SWING = 3         # R2: control steps (0.06 s) a fingertip must be off the floor before a new contact counts as a step
+STANCE_SHARE = 0.6    # R6: each walking fingertip carries >= STANCE_SHARE / n_fingers of the fingertip floor load
+                      # (2 fingers: 30%). 2026-12-09: every v3 policy stood on one finger (index 3-10% of the load).
+
+
+def stance_min_share(n_fingers):
+    """R6 threshold: smallest share of the fingertip load one walking fingertip must carry."""
+    return STANCE_SHARE / max(int(n_fingers), 1)
 
 
 class GaitTracker:
@@ -517,6 +553,9 @@ class GaitTracker:
          point on the distal link at its strongest floor contact (rolling gives 0).
       R5 no tapping: a fingertip that leaves the floor must stay off >= MIN_SWING steps; touching
          down again sooner is a short re-contact (high-frequency tapping / vibration).
+      R6 balanced stance (added 2026-12-09): every walking fingertip carries at least
+         stance_min_share(n) of the fingertip floor load (force x time); no standing on one finger
+         while the other only dabs. update() returns tip_force (N per tip) for this.
     "Walking fingertips" are the distal links of the first n_fingers fingers (index, middle[, ring]);
     a curled finger touching the floor counts as non-fingertip contact.
     """
@@ -586,4 +625,5 @@ class GaitTracker:
                 self.off[k] += 1
         return {"on": on, "flight_run": self.flight_run, "flight": self.flight_run > FLIGHT_TOL,
                 "steps": steps, "repeat": repeat, "nontip_force": other, "total_force": total,
-                "nontip": other > CONTACT_N, "slip_speed": slip, "short_recontacts": recontacts}
+                "nontip": other > CONTACT_N, "slip_speed": slip, "short_recontacts": recontacts,
+                "tip_force": tip_force}

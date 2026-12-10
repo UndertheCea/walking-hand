@@ -96,6 +96,14 @@ def build_parser():
                         " below --stall-speed (after the first window); = alive_bonus makes standing still earn nothing")
     g.add_argument("--stall-speed", type=float, default=0.01, help="m/s, see --stall-penalty")
     g.add_argument("--stall-window", type=int, default=50, help="control steps (50 = 1 s), see --stall-penalty")
+    g.add_argument("--stance-penalty", type=float, default=0.0,
+                   help="R6: reward -= up to this per step when one fingertip carries less than its share of the "
+                        "fingertip load over the last --stance-window steps (0 = off)")
+    g.add_argument("--flight-tol", type=int, default=None,
+                   help="R1: no-contact control steps allowed before --flight-guard ends the episode "
+                        "(default: rl_common.FLIGHT_TOL, the eval rule)")
+    g.add_argument("--flight-penalty", type=float, default=0.0, help="R1: reward -= this per no-contact control step")
+    g.add_argument("--stance-window", type=int, default=50, help="control steps (50 = 1 s), see --stance-penalty")
     g.add_argument("--residual-scale", type=float, default=0.0,
                    help="> 0: policy acts as a correction around the stand pose, env action ="
                         " clip(stand + scale * policy, -1, 1) (ResidualAction); 0: absolute joint targets")
@@ -198,6 +206,8 @@ def main():
                 self.buf.setdefault("base_limit", []).append(float(info.get("base_limit", False)))
                 self.buf.setdefault("base_tilt", []).append(float(info.get("base_tilt", False)))
                 self.buf.setdefault("stalled", []).append(float(info.get("stalled", False)))
+                if info.get("stance_share") is not None:  # R6: smallest fingertip load share over the last 1 s
+                    self.buf.setdefault("stance_min_share", []).append(float(info["stance_share"]))
                 if info.get("gait_steps"):  # share of steps that repeat the previous finger (R2)
                     self.buf.setdefault("gait_repeat_per_step", []).append(float(info.get("gait_repeat", False)))
                 self.buf.setdefault("gait_steps_per_s", []).append(float(info.get("gait_steps", 0)) * 50.0)
@@ -240,7 +250,9 @@ def main():
                         overspeed=args.overspeed, slip_penalty=args.slip_penalty,
                         recontact_penalty=args.recontact_penalty, stall_penalty=args.stall_penalty,
                         stall_speed=args.stall_speed, stall_window=args.stall_window,
-                        slip_excess_penalty=args.slip_excess_penalty, slip_excess_threshold=args.slip_excess_threshold)
+                        slip_excess_penalty=args.slip_excess_penalty, slip_excess_threshold=args.slip_excess_threshold,
+                        stance_penalty=args.stance_penalty, stance_window=args.stance_window,
+                        flight_tol=args.flight_tol, flight_penalty=args.flight_penalty)
     guarded = GuardedEnv(args.env, residual_scale=args.residual_scale, residual_base=args.residual_base,
                          **guard_kwargs)
     gym_kwargs = {} if args.max_episode_steps is None else {"max_episode_steps": args.max_episode_steps}

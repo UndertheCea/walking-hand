@@ -26,6 +26,10 @@
 #                  0.90-1.27; 2026-12-09); at 100 the worst tactile r4 policy still earns +0.42 per step
 #                  (standing ~0). (Runs *_8push = push from 7r4 with hinge 50, the recipe before this stage.)
 #   9push    2M    config + R4 hinge 100: pushes 0.2-0.8 N, friction 0.3-1.5
+#   All stages (from the config): R1 flight_penalty 1.0 per no-contact step and the R6 balanced-stance
+#   penalty (stance_penalty 2.0); from walk30 on, also --flight-tol 0 (any no-contact step ends the
+#   episode, the eval rule). Added 2026-12-09 after every 8r4b policy stood on one finger and hopped
+#   (configs/ppo_pure_v3.json _why_stance).
 #   From walk30 on, R2 (same finger twice) ends the episode (--alternation-guard terminate): with the
 #   2.0 penalty the tactile policy traded alternation for less slip as slip_penalty rose (2026-12-09
 #   tact_v3e: 2-3% same-finger steps at walk10/20, 15% at walk30, 23% at walk40).
@@ -65,16 +69,16 @@ stage stand  "${base}_1stand"  -        --total-steps 500000  --push-range 0 0 -
 stage walk10 "${base}_2walk10" "${base}_1stand"  --total-steps 2000000 --push-range 0 0 --slip-penalty 10
 stage walk20 "${base}_3walk20" "${base}_2walk10" --total-steps 1500000 --push-range 0 0 --slip-penalty 20
 stage walk30 "${base}_4walk30" "${base}_3walk20" --total-steps 1500000 --push-range 0 0 --slip-penalty 30 \
-    --alternation-guard terminate
+    --alternation-guard terminate --flight-tol 0
 stage walk40 "${base}_5walk40" "${base}_4walk30" --total-steps 1500000 --push-range 0 0 --slip-penalty 40 \
-    --alternation-guard terminate
+    --alternation-guard terminate --flight-tol 0
 stage walk50 "${base}_6walk50" "${base}_5walk40" --total-steps 1500000 --push-range 0 0 --slip-penalty 50 \
-    --alternation-guard terminate
+    --alternation-guard terminate --flight-tol 0
 stage r4     "${base}_7r4"     "${base}_6walk50" --total-steps 2000000 --push-range 0 0 --slip-penalty 50 \
-    --alternation-guard terminate --slip-excess-penalty 50
+    --alternation-guard terminate --flight-tol 0 --slip-excess-penalty 50
 stage r4b    "${base}_8r4b"    "${base}_7r4"     --total-steps 2000000 --push-range 0 0 --slip-penalty 50 \
-    --alternation-guard terminate --slip-excess-penalty 100
-stage push   "${base}_9push"   "${base}_8r4b"    --total-steps 2000000 --alternation-guard terminate \
+    --alternation-guard terminate --flight-tol 0 --slip-excess-penalty 100
+stage push   "${base}_9push"   "${base}_8r4b"    --total-steps 2000000 --alternation-guard terminate --flight-tol 0 \
     --slip-excess-penalty 100
 
 echo "=== final eval $(date +%T)"
