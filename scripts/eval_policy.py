@@ -19,10 +19,9 @@ Examples (run from the repo root):
     # reset(env) and act(obs, env) -> action in [-1, 1]^9 (or is callable as policy(obs))
     python scripts/eval_policy.py --controller my_module:make_controller --env WalkingHand-v3
 
-    # classical baselines, with the tuned settings from run_2d.py / run_3d.py
-    python scripts/eval_policy.py --controller walk2d --env WalkingHand-v3
-    python scripts/eval_policy.py --controller walk3d --env WalkingHand-v4
-    (also stand2d, stand3d)
+    # walk baselines: strategy + plane + loop, e.g. tip2d_cl / com3d_ol
+    python scripts/eval_policy.py --controller tip2d_cl --env WalkingHand-v3
+    python scripts/eval_policy.py --controller com2d_cl --env WalkingHand-v3
 
 Conditions (--conditions, default: all three):
     nominal    scene friction, no pushes
@@ -182,30 +181,58 @@ def _import_script(name):
     return importlib.import_module(name)
 
 
-def _stand2d(env):
-    from walking_hand.baseline import Stand2DController
-
-    return Stand2DController()
+def _tip2d_cl(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="cl", strategy="tip")
 
 
-def _walk2d(env):
-    return _import_script("run_2d").walk_make_walker(env)
+def _tip2d_ol(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="ol", strategy="tip")
 
 
-def _stand3d(env):
-    return _import_script("run_3d").make_controller("stand", env)
+def _com2d_cl(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="cl", strategy="com")
 
 
-def _walk3d(env):
-    return _import_script("run_3d").make_controller("walk", env)
+def _com2d_ol(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="ol", strategy="com")
 
 
-# name -> (factory, env the controller was tuned on)
+def _cp2d_cl(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="cl", strategy="cp")
+
+
+def _cp2d_ol(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="ol", strategy="cp")
+
+
+def _wbc2d_cl(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="cl", strategy="wbc")
+
+
+def _wbc2d_ol(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="ol", strategy="wbc")
+
+
+def _force2d_cl(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="cl", strategy="force")
+
+
+def _force2d_ol(env):
+    return _import_script("run_2d").walk_make_walker(env, loop="ol", strategy="force")
+
+
+# Planar tuned baselines vs PPO. Name = strategy + 2d + loop.
 BASELINES = {
-    "stand2d": (_stand2d, "WalkingHand-v3"),
-    "walk2d": (_walk2d, "WalkingHand-v3"),
-    "stand3d": (_stand3d, "WalkingHand-v4"),
-    "walk3d": (_walk3d, "WalkingHand-v4"),
+    "tip2d_cl": (_tip2d_cl, "WalkingHand-v3"),
+    "tip2d_ol": (_tip2d_ol, "WalkingHand-v3"),
+    "com2d_cl": (_com2d_cl, "WalkingHand-v3"),
+    "com2d_ol": (_com2d_ol, "WalkingHand-v3"),
+    "cp2d_cl": (_cp2d_cl, "WalkingHand-v3"),
+    "cp2d_ol": (_cp2d_ol, "WalkingHand-v3"),
+    "wbc2d_cl": (_wbc2d_cl, "WalkingHand-v3"),
+    "wbc2d_ol": (_wbc2d_ol, "WalkingHand-v3"),
+    "force2d_cl": (_force2d_cl, "WalkingHand-v3"),
+    "force2d_ol": (_force2d_ol, "WalkingHand-v3"),
 }
 
 
@@ -651,7 +678,8 @@ def main():
     ap.add_argument("--push-axis", default="auto", choices=["auto", "horizontal", "lateral", "sagittal"],
                     help="direction of the push condition; auto = sagittal (+/-x) on a planar base, where a y push"
                          " does nothing, and horizontal (random xy) otherwise")
-    ap.add_argument("--video", type=int, default=0, help="record this many nominal episodes (plus one per push value)")
+    ap.add_argument("--video", type=int, default=0,
+                    help="record this many nominal episodes; also one episode per friction and push value")
     ap.add_argument("--out", default=None)
     ap.add_argument("--fresh", action="store_true",
                     help="discard results already in the output folder instead of merging with them")
@@ -705,7 +733,8 @@ def main():
     t0 = time.time()
     video_broken = False
     for cond, value, extra_kwargs, reset_opts in conds:
-        want_video = args.video > 0 and (cond == "nominal" or cond == "push")
+        # nominal: up to --video episodes; friction/push: one clip per condition value
+        want_video = args.video > 0 and cond in ("nominal", "friction", "push")
         n_video = args.video if cond == "nominal" else (1 if want_video else 0)
         env = make_env(env_id, {**base_kwargs, **extra_kwargs}, max_episode_steps=args.max_episode_steps)
         venv = None

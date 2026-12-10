@@ -2,7 +2,7 @@
 
 Team: Nicole Shen, Tien-Hao Chen, Cheng-Yi Chen
 Drafted: 2026-11-13
-Updated: 2026-12-07
+Updated: 2026-12-09 (evening)
 Final deadline: TBD (fill in; phase lengths below assume about four weeks)
 
 ## Goal
@@ -15,21 +15,38 @@ Make a five-finger robotic hand walk in MuJoCo and compare controllers on the sa
 
 Question: how much does tactile feedback help learned walking when friction changes and the hand is pushed?
 
-## Status snapshot (2026-12-02)
+## Status snapshot (2026-12-09)
 
-**Classical baseline is ready for RL to proceed.**
+**Shared eval standard (Austin):** use `scripts/eval_policy.py` (METRICS_VERSION 9).
+`fall` = env `terminated` only. Palm drag, base-limit lean, and walking rules R1–R5 are
+separate metrics. Full comparison (friction / push / R1–R5 / slip) goes through `eval_policy.py`.
+`--video` now records nominal plus **one clip per friction and push value**.
+
+**Walk baselines (Nicole, planar locked):** five strategies × OL/CL on `WalkingHand-v3`
+(2F). Tuned profiles live in **`configs/baseline_defaults.json`** (git) via
+`walking_hand/baseline/tuned_defaults.py`. Controllers: tip, com, cp (Raibert), wbc, force.
 
 | Mode | Env | Controllers | Script |
 | --- | --- | --- | --- |
-| Planar stand / walk | `WalkingHand-v3` (v1 alias), `finger_config="2"` | `Stand2DController`, `Walk2DController` | `scripts/run_2d.py` |
-| Spatial stand / walk | `WalkingHand-v4` (v2 alias; default spatial, 3F) | `Stand3DController`, `Walk3DController` | `scripts/run_3d.py` |
+| Planar walk (active) | `WalkingHand-v3`, 2F | tip / com / cp / wbc / force × OL/CL | `scripts/run_2d.py` |
+| Spatial walk | `WalkingHand-v4` | 3D baselines **dropped** (failed gates) | — |
 
-- Episodes in baseline scripts: **60 s** (`max_episode_steps=3000` at 50 Hz).
-- Action space is always **9-D** (ring held when 2F).
-- Low-level “impedance”: MuJoCo position `kp`/`kv` until Phase 1 torque actuators + Python `τ = K(q_des−q) − D q̇`.
-- Residual helper exists: `scripts/train_residual_ppo.py` around `Stand3DController`.
+- Fair vs PPO: **20 eps**, `seed_base=1000`, conditions nominal / friction / push
+  (`scripts/run_baseline_robustness.py` → local `runs/baseline_results/robustness/`).
+- Compare UI: `scripts/compare_app.py` (Overview + Videos); condition videos via
+  `scripts/record_compare_videos.py` → `runs/compare_videos/` (gitignored).
+- PPO walk curriculum (local): `walk_v1_slip30` → `walk_v1_slip50` → `walk_v1_push`.
+  Do not use `stand_test_*` for walk tables.
 
-**Next owners: Phase 3 RL** (pure + tactile PPO), then Phase 4 eval.
+**Next:** Phase 3/4 RL writeup on the same planar fair grid; optional spatial RL later.
+
+## Status snapshot (2026-12-02) — archived notes
+
+Earlier snapshot kept for history. Prefer **Status snapshot (2026-12-09)** above.
+
+**Walk baselines (2026-12-08):** tip + com (OL/CL) were the first locked pair; matrix later
+expanded to five planar strategies. Spatial `run_3d.py` tip/com paths remain in the tree
+but are not the active comparison target.
 
 ## Open decision: support / base
 
@@ -260,15 +277,38 @@ Tooling:
 
 ## Classical controller map
 
-| File | Class | Role |
-| --- | --- | --- |
-| `baseline/stand2d.py` | `Stand2DController` | Planar lean PD stand |
-| `baseline/stand3d.py` | `Stand3DController` | Spatial lean + task-space stand |
-| `baseline/walk2d.py` | `Walk2DController` | Planar elevated IK walk |
-| `baseline/walk3d.py` | `Walk3DController` | Spatial force-MPC walk |
-| `baseline/finger_ik.py` | `FingerIK` | Tip IK used by both walks |
-| `baseline/force_mpc.py` | `ForceMPCGains`, … | GRF allocation for 3D walk |
-| `baseline/viewer_markers.py` | helpers | Optional 3D viewer overlays |
+### Five-strategy matrix tuning (Nicole, 2026-12-09)
+
+- [x] Planar 2F: tune `tip`, `com`, `cp`, `wbc`, `force` × OL/CL (**10** profiles) into `configs/baseline_defaults.json`. Bar: ≤30% fall, mean +x ≥5 cm / 60 s.
+- [x] Spatial 3F (`*3d_*`) dropped — none met gates; not in active compare.
+- [x] Saved-default routing via `tuned_defaults.py` / `run_2d.py` / `eval_policy.py`.
+- [x] Fair 20-ep robustness batch + Streamlit compare app + condition video recorder (scripts under `scripts/`; artifacts under gitignored `runs/`).
+- [ ] Optional: re-run spatial matrix later if unlocked 3F walk returns as a project goal.
+
+### Focused five-mode follow-up (2026-12-09)
+
+- Tuned tip2d_cl, force2d_ol/cl and wbc2d_ol/cl; final matched Linux results and limitations: `FIVE_BASELINE_TUNING_REVIEW.md`.
+- Added optional force/WBC tuning controls with legacy defaults preserved. No env/model changes or active-profile promotion.
+- Final candidates frozen before seeds 7800–7819; Mac validation remains required (`runs/five_followup/final/`).
+
+### Raibert tuning (Nicole, 2026-12-09)
+
+- [x] Planar `cp2d_cl` distance-first search: 96 random trials, then 30 cadence combinations + 32 refinements; require 100% sampled env survival, then maximize mean forward distance. Final held-out seeds 2000–2019, 20 × 60 s, friction 1, no pushes: survive 20/20, mean +48.95 cm vs original runner −10.70 cm. Preset: `configs/baseline_defaults.json` (`cp2d_cl`); tool: `scripts/tune_raibert.py`; report: `RAIBERT_TUNING.md`; full metrics: `runs/raibert_distance_refine/`.
+- [x] Promoted the saved tuned configuration to planar closed-loop Raibert defaults at Nicole's request. `run_2d.py --strategy cp --controller cl` uses it without shared tip-gait gain overrides; the JSON configuration is the single source of truth. Explicit step-length overrides remain supported.
+- [x] Promotion verification: shared evaluator `cp2d_cl` exactly reproduces saved distances and survival for three 60 s episodes (seeds 2000–2002). Parameter checks confirm 2D OL and both spatial modes keep their existing settings.
+- [ ] Clean Raibert walking remains unresolved: tuned defaults pass all R1–R5 in 0/20 episodes and have palm contact in 10/20. Promotion changes the active parameters, not this assessment or the recorded environment-survival definition.
+- Spatial / open-loop Raibert tuning remains separate; shared tip-walk helpers and environment settings are unchanged by this work.
+
+| File | Class / role |
+| --- | --- |
+| `baseline/tuned_defaults.py` | Loads `configs/baseline_defaults.json`; builds tuned walkers |
+| `baseline/tip_walk.py` | Tip-IK OL/CL (`tip2d_*`) |
+| `baseline/com_fsm_walk.py` | CoM FSM OL/CL (`com2d_*`) |
+| `baseline/raibert_walk.py` | CP / Raibert OL/CL (`cp2d_*`) |
+| `baseline/wbc_walk.py` | WBC-style OL/CL (`wbc2d_*`) |
+| `baseline/height_force_walk.py` | Force / height walk (`force2d_*`) |
+| `baseline/stand2d.py` / `stand3d.py` | Lean helpers / residual stand |
+| `baseline/finger_ik.py` / `force_mpc.py` | Shared IK / GRF helpers |
 
 ## Risks
 
@@ -283,7 +323,7 @@ Tooling:
 | Area | Owner |
 | --- | --- |
 | Hand model and environment | TBD |
-| Classical baseline (stand/walk 2D+3D) | Nicole (current) |
+| Classical walk baseline (planar tip/com/cp/wbc/force OL/CL) | Nicole (current) |
 | RL training and evaluation harness | Tien-Hao (Austin) Chen: pure RL + eval harness; tactile RL TBD |
 
 ## Planned stack

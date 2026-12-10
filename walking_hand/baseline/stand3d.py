@@ -29,16 +29,18 @@ from walking_hand.baseline.stand2d import (
     ctrl_to_action,
 )
 
-# Tall unlocked three-finger stand (~10 cm). Ring closes the support triangle.
+# Tall unlocked three-finger stand (~10 cm) without pitch-limit support.
+# Index/middle from Austin planar fingertip-balance pose; ring from spatial triangle.
+# (Old wide-abd spatial pose tipped over once root_pitch range was removed.)
 SPATIAL_STAND_CTRL = np.array(
     [
-        -0.3255, 0.8383, 0.0533,
-        -0.2717, 0.9833, 0.0985,
+        -0.0696, 0.7723, 0.0860,
+        -0.1107, 1.0872, 0.1367,
         -0.1443, 0.8079, 0.0371,
     ],
     dtype=np.float64,
 )
-SPATIAL_STAND_G_PALM = STAND_G_PALM.copy()  # pitch ≈ 0.84
+SPATIAL_STAND_G_PALM = STAND_G_PALM.copy()  # pitch ≈ 0.7815
 
 # Obs layout for n=9: q(9)+qd(9)+g(3)+gyro(3)+v(3)+h(1)+prev(9) = 37 core.
 _CORE = 2 * N_ACT + 10 + N_ACT  # 37
@@ -61,21 +63,25 @@ class Stand3DGains:
     until a real tip-over, rather than "surviving" with the wrist on the ground.
     """
 
-    # Soft roll/yaw from keyframe reset. Stronger roll authority fights the settle
-    # bounce and unloads a tip; open-loop on SPATIAL_STAND_CTRL is already planted.
-    k_pitch_mcp: float = 0.02
-    k_pitch_pip: float = 0.01
-    k_roll_abd: float = 0.20
+    # Near open-loop on the stable Austin-like pose; tiny roll/yaw damp only.
+    # Strong pitch/height feedback overshoots into a palm crouch on v4.
+    k_pitch_mcp: float = 0.08
+    k_pitch_pip: float = 0.04
+    k_roll_abd: float = 0.10
     k_roll_mcp: float = 0.04
-    k_gyro_pitch: float = 0.01
-    k_gyro_roll: float = 0.08
+    k_gyro_pitch: float = 0.02
+    k_gyro_roll: float = 0.05
     # Extra roll PD on lean_y / omega_x only (not absolute pitch — stand is pitched).
     kp_roll: float = 0.10
     kd_roll: float = 0.06
-    kd_pitch: float = 0.005
+    kd_pitch: float = 0.01
+    # Absolute pitch hold toward fingertip-balance keyframe (~0.7815).
+    pitch_ref: float = 0.7815
+    kp_pitch_hold: float = 0.05
+    kd_pitch_hold: float = 0.02
     # Yaw hold when root_yaw is unlocked (spatial / free).
-    kp_yaw_abd: float = 0.12
-    kd_yaw: float = 0.05
+    kp_yaw_abd: float = 0.08
+    kd_yaw: float = 0.04
     # CoM in support — leave off for tall spatial (see jacobian_modes).
     k_com_x: float = 0.0
     k_com_y: float = 0.0
@@ -87,12 +93,12 @@ class Stand3DGains:
     # Contact load shift. Keep 0 on tall spatial: equalization / one-finger bias
     # flexes the light MCP and prevents the index from re-planting after settle.
     k_contact_mcp: float = 0.0
-    # Hold palm up (~planar stand height); one-sided in _height_deltas.
-    target_height: float = 0.09
-    k_height_mcp: float = 0.15
-    k_height_pip: float = 0.08
+    # Height hold off: pose already holds ~10 cm; k_height>0 crouches this stand.
+    target_height: float = 0.10
+    k_height_mcp: float = 0.0
+    k_height_pip: float = 0.0
     # Limits.
-    max_delta: float = 0.04
+    max_delta: float = 0.08
     jac_damping: float = 1e-3
     # Jacobian CoM/stance tasks off for tall spatial (they drive palm-floor crouch).
     jacobian_modes: tuple = ()
@@ -136,14 +142,17 @@ class Stand3DController:
         roll = lean[1] + ga.k_gyro_roll * w[0]
 
         # Extra roll authority from absolute roll (0 at the pitched stand) + gyro.
+        pitch_ang = None
         if obs.shape[0] >= _CORE + 2:
             roll_ang = float(obs[_ROLL_PITCH][0])
+            pitch_ang = float(obs[_ROLL_PITCH][1])
             roll += ga.kp_roll * roll_ang + ga.kd_roll * w[0]
             pitch += ga.kd_pitch * w[1]
         elif self.env is not None:
-            roll_ang, _pitch_ang = self.env._roll_pitch()
+            roll_ang, pitch_ang = self.env._roll_pitch()
             roll += ga.kp_roll * float(roll_ang) + ga.kd_roll * w[0]
             pitch += ga.kd_pitch * w[1]
+            pitch_ang = float(pitch_ang)
 
         d = np.zeros(N_ACT, dtype=np.float64)
         n_f = int(getattr(self.env, "n_fingers", 3)) if self.env is not None else 3
@@ -160,6 +169,13 @@ class Stand3DController:
             d[7] += 0.5 * ga.k_roll_mcp * roll
         else:
             d[4] += 0.5 * ga.k_roll_mcp * roll  # 2F: middle takes ring's roll share
+
+        # Direct pitch hold (replaces the removed root_pitch joint limit).
+        if pitch_ang is not None:
+            u = ga.kp_pitch_hold * (pitch_ang - ga.pitch_ref) + ga.kd_pitch_hold * w[1]
+            for mcp, pip in finger_joints:
+                d[mcp] += 0.9 * u
+                d[pip] -= 0.45 * u
 
         # Yaw: differential abduction when root_yaw (or free yaw) is free.
         if self.env is not None and getattr(self.env, "root_yaw_adr", None) is not None:

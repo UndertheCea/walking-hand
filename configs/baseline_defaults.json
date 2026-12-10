@@ -1,0 +1,396 @@
+{
+  "profiles": {
+    "tip2d_ol": {
+      "params": {
+        "step_height": 0.0043995563974266304,
+        "settle_steps": 200,
+        "balance_scale": 0.0,
+        "recover_steps": 0,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815,
+        "frequency": 0.36309142572931097,
+        "step_length": 0.0,
+        "duty": 0.8628818273306554,
+        "max_joint_delta": 0.0873336934958317
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.08343255892053106,
+        "palm_m": 0.09544881876386138,
+        "palm_drag_frac": 0.11435
+      },
+      "git": {
+        "commit": "1e7e2e47d2397c4c78ead89bc222b2d3081e08cf",
+        "branch": "train/nicole-baselines",
+        "dirty": true
+      },
+      "report": "runs/target_validation_b0fbeb15aeccbe58/summary.json"
+    },
+    "com2d_ol": {
+      "params": {
+        "step_height": 0.01,
+        "settle_steps": 200,
+        "balance_scale": 0.0,
+        "recover_steps": 0,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815,
+        "step_length": 0.04,
+        "stance_min": 12,
+        "stance_max": 40,
+        "swing_steps": 6,
+        "com_margin": 0.012,
+        "max_joint_delta": 0.15,
+        "vx_des": 0.05,
+        "push_mcp": 0.21916169697287263,
+        "push_pip": 0.03,
+        "stance_slip": 0.004
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.5106926291115476,
+        "palm_m": 0.1007170805013901,
+        "palm_drag_frac": 0.039683333333333334
+      },
+      "git": {
+        "commit": "1e7e2e47d2397c4c78ead89bc222b2d3081e08cf",
+        "branch": "train/nicole-baselines",
+        "dirty": true
+      },
+      "report": "runs/target_validation_b0fbeb15aeccbe58/summary.json"
+    },
+    "com2d_cl": {
+      "params": {
+        "step_height": 0.0025183240675662913,
+        "settle_steps": 200,
+        "balance_scale": 0.15828387684042822,
+        "recover_steps": 86,
+        "pitch_tol": 0.23968428724817725,
+        "pitch_ref": 0.7815,
+        "step_length": 0.0416416863910404,
+        "stance_min": 28,
+        "stance_max": 49,
+        "swing_steps": 12,
+        "com_margin": 0.011571286931813914,
+        "max_joint_delta": 0.14571741081346612,
+        "vx_des": 0.03866123195436873,
+        "push_mcp": 0.20627195854139704,
+        "push_pip": 0.09877871838427262,
+        "stance_slip": 0.0025662073703871992
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.32247963760634074,
+        "palm_m": 0.08699321230616576,
+        "palm_drag_frac": 0.24254999999999996
+      },
+      "git": {
+        "commit": "1e7e2e47d2397c4c78ead89bc222b2d3081e08cf",
+        "branch": "train/nicole-baselines",
+        "dirty": true
+      },
+      "report": "runs/target_validation_b0fbeb15aeccbe58/summary.json"
+    },
+    "cp2d_ol": {
+      "params": {
+        "step_height": 0.01,
+        "settle_steps": 200,
+        "balance_scale": 0.0,
+        "recover_steps": 0,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815,
+        "step_bias": 0.02,
+        "stance_min": 12,
+        "stance_max": 32,
+        "swing_steps": 20,
+        "k_v": 0.1,
+        "max_joint_delta": 0.08881617360544879,
+        "vx_des": 0.1,
+        "push_mcp": 0.12,
+        "push_pip": 0.019967299412222125,
+        "stance_slip": 0.002156078012647172
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.10944335929907416,
+        "palm_m": 0.07105185793202304,
+        "palm_drag_frac": 0.48096666666666665
+      },
+      "git": {
+        "commit": "1e7e2e47d2397c4c78ead89bc222b2d3081e08cf",
+        "branch": "train/nicole-baselines",
+        "dirty": true
+      },
+      "report": "runs/target_validation_b0fbeb15aeccbe58/summary.json"
+    },
+    "tip2d_cl": {
+      "params": {
+        "step_height": 0.004,
+        "settle_steps": 200,
+        "balance_scale": 0.015,
+        "recover_steps": 0,
+        "pitch_tol": 0.11263047325704023,
+        "pitch_ref": 0.7815,
+        "frequency": 2.5114807149302725,
+        "step_length": 0.020091120020774907,
+        "duty": 0.87,
+        "max_joint_delta": 0.20054515231565553
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.4929532998816951,
+        "palm_m": 0.08470233284008578,
+        "palm_drag_frac": 0.27586666666666665
+      },
+      "report": "runs/five_followup/final/tip2d_cl.json",
+      "selection_source": "search/frozen_selection.json"
+    },
+    "force2d_ol": {
+      "params": {
+        "frequency": 2.0,
+        "step_length": 0.035,
+        "step_height": 0.004,
+        "duty": 0.8863351393672528,
+        "settle_steps": 200,
+        "balance_scale": 0.0,
+        "recover_steps": 0,
+        "force_blend": 0.06,
+        "max_joint_delta": 0.18,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815
+      },
+      "gains": {
+        "vx_des": 0.018246687203630735,
+        "vy_des": 0.0,
+        "kp_vx": 2.0,
+        "kp_vy": 8.0,
+        "kp_vz": 55.0,
+        "ax_max": 0.35,
+        "ay_max": 0.5,
+        "az_max": 1.4,
+        "kp_cy": 20.0,
+        "kd_cy": 3.0,
+        "z_des": 0.103,
+        "pitch_ref": 0.7815,
+        "kp_roll": 1.4,
+        "kd_roll": 0.18,
+        "kp_pitch": 0.7,
+        "kd_pitch": 0.12,
+        "kp_yaw": 0.3,
+        "kd_yaw": 0.04,
+        "mu": 0.7,
+        "fz_min": 0.2,
+        "w_force": 0.08,
+        "w_equal": 0.04,
+        "actuator_kp": 8.0,
+        "max_dq": 0.042401872878735966,
+        "force_scale": 0.0994273098690009,
+        "proj_iters": 8
+      },
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.526111916395064,
+        "palm_m": 0.08809640801473538,
+        "palm_drag_frac": 0.2218166666666667
+      },
+      "report": "runs/five_followup/final/force2d_ol.json",
+      "selection_source": "search/frozen_selection.json"
+    },
+    "force2d_cl": {
+      "params": {
+        "frequency": 2.0,
+        "step_length": 0.02231767395858098,
+        "step_height": 0.004,
+        "duty": 0.8731156441134003,
+        "settle_steps": 200,
+        "balance_scale": 0.005068626793897527,
+        "recover_steps": 0,
+        "force_blend": 0.06,
+        "max_joint_delta": 0.18,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815
+      },
+      "gains": {
+        "vx_des": 0.05,
+        "vy_des": 0.0,
+        "kp_vx": 2.0,
+        "kp_vy": 8.0,
+        "kp_vz": 55.0,
+        "ax_max": 0.35,
+        "ay_max": 0.5,
+        "az_max": 1.4,
+        "kp_cy": 20.0,
+        "kd_cy": 3.0,
+        "z_des": 0.103,
+        "pitch_ref": 0.7815,
+        "kp_roll": 1.4,
+        "kd_roll": 0.18,
+        "kp_pitch": 0.557687413651053,
+        "kd_pitch": 0.12,
+        "kp_yaw": 0.3,
+        "kd_yaw": 0.04,
+        "mu": 0.7,
+        "fz_min": 0.2,
+        "w_force": 0.08,
+        "w_equal": 0.04,
+        "actuator_kp": 8.0,
+        "max_dq": 0.035,
+        "force_scale": 0.11352051117331666,
+        "proj_iters": 8
+      },
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.4700579045400147,
+        "palm_m": 0.09832856834996238,
+        "palm_drag_frac": 0.06908333333333334
+      },
+      "report": "runs/five_followup/final/force2d_cl.json",
+      "selection_source": "search/frozen_selection.json"
+    },
+    "wbc2d_ol": {
+      "params": {
+        "step_height": 0.004,
+        "settle_steps": 200,
+        "balance_scale": 0.0,
+        "recover_steps": 0,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815,
+        "step_length": 0.025,
+        "frequency": 2.0,
+        "duty": 0.87,
+        "vx_des": 0.06,
+        "h_des": 0.103,
+        "w_com": 1.856839724283604,
+        "w_tip": 1.0,
+        "w_reg": 0.0023639857161729325,
+        "dq_scale": 0.01,
+        "max_dq": 0.18,
+        "ik_blend": 0.95,
+        "com_jacobian_sign": 1.0,
+        "posture_blend": 0.9
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.3902038521210191,
+        "palm_m": 0.09141916854649801,
+        "palm_drag_frac": 0.17131666666666664
+      },
+      "report": "runs/five_followup/final/wbc2d_ol.json",
+      "selection_source": "wbc_posture/frozen_selection.json"
+    },
+    "wbc2d_cl": {
+      "params": {
+        "step_height": 0.004,
+        "settle_steps": 200,
+        "balance_scale": 0.015,
+        "recover_steps": 0,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815,
+        "step_length": 0.025,
+        "frequency": 2.0,
+        "duty": 0.87,
+        "vx_des": 0.06,
+        "h_des": 0.103,
+        "w_com": 2.0,
+        "w_tip": 1.0,
+        "w_reg": 0.001,
+        "dq_scale": 0.01,
+        "max_dq": 0.18,
+        "ik_blend": 0.95,
+        "com_jacobian_sign": 1.0,
+        "posture_blend": 0.9
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.23584511787146192,
+        "palm_m": 0.0737245553475683,
+        "palm_drag_frac": 0.43810000000000004
+      },
+      "report": "runs/five_followup/final/wbc2d_cl.json",
+      "selection_source": "wbc_posture/frozen_selection.json"
+    },
+    "cp2d_cl": {
+      "params": {
+        "step_bias": 0.031053798404074726,
+        "step_height": 0.01,
+        "stance_min": 4,
+        "stance_max": 35,
+        "swing_steps": 6,
+        "k_v": 0.0540397838587282,
+        "vx_des": 0.03,
+        "max_joint_delta": 0.16,
+        "settle_steps": 200,
+        "balance_scale": 0.08,
+        "recover_steps": 111,
+        "pitch_tol": 0.1,
+        "pitch_ref": 0.7815,
+        "push_mcp": 0.12,
+        "push_pip": 0.04,
+        "stance_slip": 0.0067762110563008805
+      },
+      "gains": {},
+      "env_id": "WalkingHand-v3",
+      "validation": {
+        "survive": 1.0,
+        "distance_m": 0.4895233404789753,
+        "palm_m": null,
+        "palm_drag_frac": null,
+        "seeds": [
+          2000,
+          2001,
+          2002,
+          2003,
+          2004,
+          2005,
+          2006,
+          2007,
+          2008,
+          2009,
+          2010,
+          2011,
+          2012,
+          2013,
+          2014,
+          2015,
+          2016,
+          2017,
+          2018,
+          2019
+        ],
+        "min_distance_m": -0.09553275684255505,
+        "max_distance_m": 0.8014292010223911,
+        "walk_rules_passed": 0,
+        "palm_contact_episodes": 10,
+        "episodes": 20
+      },
+      "git": {
+        "commit": "1e7e2e47d2397c4c78ead89bc222b2d3081e08cf",
+        "branch": "train/nicole-baselines",
+        "dirty": true
+      },
+      "report": "configs/baseline_defaults.json",
+      "objective": "Maximum mean forward displacement among tested candidates with 100% sampled env survival",
+      "limitations": [
+        "Nominal planar 2-finger tests only; no push or friction robustness claim.",
+        "Survival is no env termination; R1-R5 walking rules fail.",
+        "Distance-focused experimental preset, not a validated clean walking default."
+      ],
+      "source": "baseline_defaults.json#cp2d_cl"
+    }
+  }
+}

@@ -1,15 +1,15 @@
-"""2D (planar / locked) stand or walk.
+"""2D (planar) walk baselines — tip-IK gait or CoM-FSM foothold walk.
 
 Each walking finger has 3 motors (abd, mcp, pip). Default: 2 fingers → 6 motors.
 
 Usage::
 
     source .venv/bin/activate && export PYTHONPATH=.
-    python scripts/run_2d.py                      # walk (default)
-    python scripts/run_2d.py --mode stand
-    python scripts/run_2d.py --mode walk --push
-    python scripts/run_2d.py --mode stand --sweep --out runs/balance_push
-    mjpython scripts/run_2d.py --mode walk --render
+    python scripts/run_2d.py                      # tip-IK CL (default)
+    python scripts/run_2d.py --strategy tip --controller cl
+    python scripts/run_2d.py --strategy com --controller cl
+    python scripts/run_2d.py --strategy com --controller ol
+    mjpython scripts/run_2d.py --render
 """
 from __future__ import annotations
 
@@ -26,7 +26,29 @@ import mujoco.viewer
 import numpy as np
 
 import walking_hand  # noqa: F401
-from walking_hand.baseline import Stand2DController, Walk2DController
+from walking_hand.baseline import (
+    ClosedLoopComFsmWalk2D,
+    ClosedLoopRaibertWalk2D,
+    ClosedLoopTipWalk2D,
+    OpenLoopComFsmWalk2D,
+    OpenLoopRaibertWalk2D,
+    OpenLoopTipWalk2D,
+    Stand2DController,
+)
+from walking_hand.baseline.com_fsm_walk import FSM_STEP_LENGTH
+from walking_hand.baseline.height_force_walk import HeightForceWalk2D
+from walking_hand.baseline.raibert_walk import CP_STEP_BIAS
+from walking_hand.baseline.wbc_walk import ClosedLoopWBCWalk2D, OpenLoopWBCWalk2D
+from walking_hand.baseline.gait_core import (
+    GAIT_BALANCE_SCALE,
+    GAIT_DUTY,
+    GAIT_FREQUENCY,
+    GAIT_MAX_JOINT_DELTA,
+    GAIT_RECOVER_STEPS,
+    GAIT_SETTLE_STEPS,
+    GAIT_STEP_HEIGHT,
+    WALK_STEP_LENGTH,
+)
 
 
 def git_short_hash() -> str:
@@ -51,324 +73,30 @@ PUSH_CONDITIONS = [
     ("strong", (0.35, 0.60)),
 ]
 
-# Tuned elevated walk (tall palm ~10 cm, ~0.5–1 cm/s). No CLI overrides.
-WALK_FREQUENCY = 0.5
-WALK_STEP_LENGTH = 0.025
-WALK_STEP_HEIGHT = 0.012
-WALK_DUTY = 0.55
-WALK_MAX_JOINT_DELTA = 0.45
-WALK_MIN_PALM_HEIGHT = 0.075
-WALK_BALANCE_SCALE = 1.0
+# Walk gait params (shared OL/CL; forward step = WALK_STEP_LENGTH).
+GAIT_FREQ = GAIT_FREQUENCY
+GAIT_H = GAIT_STEP_HEIGHT
+GAIT_DUTY_C = GAIT_DUTY
+GAIT_DQ = GAIT_MAX_JOINT_DELTA
+GAIT_BAL = GAIT_BALANCE_SCALE
+GAIT_SETTLE = GAIT_SETTLE_STEPS
+GAIT_RECOVER = GAIT_RECOVER_STEPS
+# Legacy names used in print/meta.
+WALK_FREQUENCY = GAIT_FREQ
+WALK_STEP_HEIGHT = GAIT_H
+WALK_DUTY = GAIT_DUTY_C
+WALK_MAX_JOINT_DELTA = GAIT_DQ
+WALK_BALANCE_SCALE = GAIT_BAL
+WALK_SETTLE_STEPS = GAIT_SETTLE
+WALK_RECOVER_STEPS = GAIT_RECOVER
 # Fixed 60 s eval episodes (50 Hz control).
 EPISODE_DURATION_S = 60.0
 CONTROL_DT = 0.02
 EPISODE_STEPS = int(round(EPISODE_DURATION_S / CONTROL_DT))  # 3000
 
 
-# ---- stand ---------------------------------------------------------------
-
-
-
-
-
-
-
-def stand_rollout(env, policy, seed):
-    """Run one episode; return metrics dict."""
-    obs, info = env.reset(seed=seed)
-    uprights = [float(info["upright"])]
-    heights = [float(info["palm_height"])]
-    n_push_steps = int(bool(info.get("pushing", False)))
-    steps = 0
-    while True:
-        obs, _, term, trunc, info = env.step(policy(obs))
-        uprights.append(float(info["upright"]))
-        heights.append(float(info["palm_height"]))
-        n_push_steps += int(bool(info.get("pushing", False)))
-        steps += 1
-        if term or trunc:
-            break
-    fell = bool(term)
-    return {
-        "seed": seed,
-        "steps": steps,
-        "survived": int(not fell),
-        "ended": "fell" if fell else "time_limit",
-        "mean_upright": float(np.mean(uprights)),
-        "min_upright": float(np.min(uprights)),
-        "mean_palm_height": float(np.mean(heights)),
-        "min_palm_height": float(np.min(heights)),
-        "push_steps": n_push_steps,
-    }
-
-
-
-def stand_make_env(*, push_force_range=None, render: bool = False):
-    kwargs = {"finger_config": "2", "max_episode_steps": EPISODE_STEPS}  # 3 motors × 2 fingers = 6
-    if push_force_range is not None:
-        kwargs["push_force_range"] = push_force_range
-        kwargs["push_interval_range"] = (1.0, 2.0)
-        kwargs["push_duration"] = 0.1
-    if render:
-        kwargs["render_mode"] = None
-    return gym.make("WalkingHand-v1", **kwargs)
-
-
-def stand_run_viewer(args):
-    """Live viewer via launch_passive (macOS: run this script with mjpython)."""
-    force = (0.15, 0.35) if args.push else None
-    env = stand_make_env(push_force_range=force, render=True)
-    raw = env.unwrapped
-    balance = Stand2DController()
-    obs, info = env.reset(seed=0)
-    print(f"viewer: STAND (Stand2D), upright={info['upright']:.3f}")
-    print("Close the window or Ctrl+C to quit.")
-
-    with mujoco.viewer.launch_passive(raw.model, raw.data) as viewer:
-        viewer.sync()
-        while viewer.is_running():
-            step_start = time.time()
-            obs, _, term, trunc, info = env.step(balance(obs))
-            viewer.sync()
-            if term or trunc:
-                print(f"ended: {'fell' if term else 'time limit'} upright={info['upright']:.3f}")
-                obs, info = env.reset()
-            remaining = raw.dt - (time.time() - step_start)
-            if remaining > 0:
-                time.sleep(remaining)
-    env.close()
-
-
-def stand_policies():
-    hold = lambda obs: obs[-9:]  # previous action = keep reset targets (n=9)
-    return [("open-loop hold", hold), ("balance hold", Stand2DController())]
-
-
-def stand_print_condition(name, force, seeds, rows_by_policy):
-    force_s = "off" if force is None else f"{force[0]:.2f}-{force[1]:.2f} N"
-    print(f"\n=== {name}  push={force_s}  seeds={seeds} ===")
-    for pname, rows in rows_by_policy.items():
-        steps = [r["steps"] for r in rows]
-        upright = [r["mean_upright"] for r in rows]
-        ends = [r["ended"] for r in rows]
-        n_ok = sum(r["survived"] for r in rows)
-        print(
-            f"{pname:16s}  survive {n_ok}/{len(rows)}  steps {steps}  "
-            f"mean_upright {[round(u, 3) for u in upright]}  ended {ends}"
-        )
-
-
-def stand_run_once(args):
-    force = (0.15, 0.35) if args.push else None
-    env = stand_make_env(push_force_range=force)
-    rows_by_policy = {}
-    for name, pol in stand_policies():
-        rows_by_policy[name] = [stand_rollout(env, pol, seed) for seed in range(args.seeds)]
-    stand_print_condition("single", force, args.seeds, rows_by_policy)
-    env.close()
-    if args.out:
-        stand_write_results(Path(args.out), [("single", force, rows_by_policy)], args)
-
-
-def stand_run_sweep(args):
-    out = Path(args.out or "runs/balance_push")
-    all_conditions = []
-    for label, force in PUSH_CONDITIONS:
-        env = stand_make_env(push_force_range=force)
-        rows_by_policy = {}
-        for name, pol in stand_policies():
-            rows_by_policy[name] = [stand_rollout(env, pol, seed) for seed in range(args.seeds)]
-        stand_print_condition(label, force, args.seeds, rows_by_policy)
-        all_conditions.append((label, force, rows_by_policy))
-        env.close()
-    stand_write_results(out, all_conditions, args)
-
-
-def stand_write_results(out: Path, conditions, args):
-    out.mkdir(parents=True, exist_ok=True)
-    meta = {
-        "env_id": "WalkingHand-v1",
-        "git": git_short_hash(),
-        "seeds": args.seeds,
-        "push_interval_range": [1.0, 2.0],
-        "push_duration": 0.1,
-        "conditions": [
-            {
-                "name": label,
-                "push_force_range": None if force is None else list(force),
-            }
-            for label, force, _ in conditions
-        ],
-    }
-    (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-
-    episode_path = out / "episodes.csv"
-    with episode_path.open("w", newline="") as f:
-        fieldnames = [
-            "condition",
-            "push_lo",
-            "push_hi",
-            "policy",
-            "seed",
-            "steps",
-            "survived",
-            "ended",
-            "mean_upright",
-            "min_upright",
-            "mean_palm_height",
-            "min_palm_height",
-            "push_steps",
-        ]
-        w = csv.DictWriter(f, fieldnames=fieldnames)
-        w.writeheader()
-        for label, force, rows_by_policy in conditions:
-            lo = "" if force is None else f"{force[0]:.3f}"
-            hi = "" if force is None else f"{force[1]:.3f}"
-            for pname, rows in rows_by_policy.items():
-                for r in rows:
-                    w.writerow(
-                        {
-                            "condition": label,
-                            "push_lo": lo,
-                            "push_hi": hi,
-                            "policy": pname,
-                            "seed": r["seed"],
-                            "steps": r["steps"],
-                            "survived": r["survived"],
-                            "ended": r["ended"],
-                            "mean_upright": f"{r['mean_upright']:.6f}",
-                            "min_upright": f"{r['min_upright']:.6f}",
-                            "mean_palm_height": f"{r['mean_palm_height']:.6f}",
-                            "min_palm_height": f"{r['min_palm_height']:.6f}",
-                            "push_steps": r["push_steps"],
-                        }
-                    )
-
-    summary_rows = []
-    summary_path = out / "summary.csv"
-    with summary_path.open("w", newline="") as f:
-        fieldnames = [
-            "condition",
-            "push_lo",
-            "push_hi",
-            "policy",
-            "n",
-            "survive_rate",
-            "mean_steps",
-            "mean_upright",
-            "mean_min_upright",
-        ]
-        w = csv.DictWriter(f, fieldnames=fieldnames)
-        w.writeheader()
-        for label, force, rows_by_policy in conditions:
-            lo = "" if force is None else f"{force[0]:.3f}"
-            hi = "" if force is None else f"{force[1]:.3f}"
-            for pname, rows in rows_by_policy.items():
-                row = {
-                    "condition": label,
-                    "push_lo": lo,
-                    "push_hi": hi,
-                    "policy": pname,
-                    "n": len(rows),
-                    "survive_rate": sum(r["survived"] for r in rows) / len(rows),
-                    "mean_steps": float(np.mean([r["steps"] for r in rows])),
-                    "mean_upright": float(np.mean([r["mean_upright"] for r in rows])),
-                    "mean_min_upright": float(np.mean([r["min_upright"] for r in rows])),
-                }
-                summary_rows.append(row)
-                w.writerow(
-                    {
-                        **row,
-                        "survive_rate": f"{row['survive_rate']:.3f}",
-                        "mean_steps": f"{row['mean_steps']:.1f}",
-                        "mean_upright": f"{row['mean_upright']:.4f}",
-                        "mean_min_upright": f"{row['mean_min_upright']:.4f}",
-                    }
-                )
-
-    lines = [
-        f"Balance push sweep  env=WalkingHand-v1  git={meta['git']}  seeds={args.seeds}",
-        "",
-    ]
-    for row in summary_rows:
-        push = "off" if row["push_lo"] == "" else f"{row['push_lo']}-{row['push_hi']} N"
-        lines.append(
-            f"{row['condition']:10s}  {row['policy']:16s}  push={push:16s}  "
-            f"survive={row['survive_rate']:.0%}  mean_steps={row['mean_steps']:.0f}  "
-            f"mean_upright={row['mean_upright']:.3f}"
-        )
-    (out / "summary.txt").write_text("\n".join(lines) + "\n")
-
-    plot_notes = []
-    try:
-        stand_plot_metric_bars(
-            summary_rows,
-            out / "survive_rate.png",
-            meta["git"],
-            metric="survive_rate",
-            ylabel="Survive rate (no fall)",
-            title="Stand balance vs push — survival",
-            ylim=(0.0, 1.05),
-        )
-        stand_plot_metric_bars(
-            summary_rows,
-            out / "mean_upright.png",
-            meta["git"],
-            metric="mean_upright",
-            ylabel="Mean upright (episode avg)",
-            title="Stand balance vs push — uprightness",
-            ylim=None,
-        )
-        plot_notes.append("survive_rate.png")
-        plot_notes.append("mean_upright.png")
-    except Exception as exc:  # noqa: BLE001 — plotting is best-effort
-        plot_notes.append(f"(plot skipped: {exc})")
-
-    print(f"\nWrote results to {out}/")
-    print(f"  {episode_path.name}  {summary_path.name}  summary.txt  {' '.join(plot_notes)}")
-
-
-def stand_plot_metric_bars(summary_rows, path: Path, git: str, *, metric, ylabel, title, ylim):
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    conditions = []
-    for row in summary_rows:
-        if row["condition"] not in conditions:
-            conditions.append(row["condition"])
-    policies_order = []
-    for row in summary_rows:
-        if row["policy"] not in policies_order:
-            policies_order.append(row["policy"])
-
-    x = np.arange(len(conditions))
-    width = 0.35
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    for i, pname in enumerate(policies_order):
-        vals = []
-        for cond in conditions:
-            match = next(
-                r for r in summary_rows if r["condition"] == cond and r["policy"] == pname
-            )
-            vals.append(match[metric])
-        ax.bar(x + (i - 0.5) * width, vals, width, label=pname)
-
-    ax.set_ylabel(ylabel)
-    if ylim is not None:
-        ax.set_ylim(*ylim)
-    ax.set_xticks(x)
-    ax.set_xticklabels(conditions)
-    ax.set_xlabel("Push condition")
-    ax.set_title(f"{title}  (WalkingHand-v1, {git})")
-    ax.legend()
-    ax.grid(axis="y", alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-
 # ---- walk ----------------------------------------------------------------
+
 
 
 
@@ -380,21 +108,35 @@ def stand_plot_metric_bars(summary_rows, path: Path, git: str, *, metric, ylabel
 def walk_rollout(env, make_policy, seed):
     obs, info = env.reset(seed=seed)
     policy = make_policy(env)
+    if hasattr(policy, "set_env"):
+        policy.set_env(env)
+    # Settle on stand before starting the gait (no pitch-limit catch).
+    balance = getattr(policy, "balance", None)
+    if balance is not None:
+        if hasattr(balance, "set_env"):
+            balance.set_env(env)
+        for _ in range(WALK_SETTLE_STEPS):
+            obs, _, term, trunc, info = env.step(balance(obs))
+            if term or trunc:
+                break
     if hasattr(policy, "reset"):
         policy.reset()
     x0 = info["x_position"]
     uprights = [float(info["upright"])]
     heights = [float(info["palm_height"])]
+    drags = [float(info.get("palm_dragging", 0.0))]
     n_push_steps = int(bool(info.get("pushing", False)))
     steps = 0
     while True:
         obs, _, term, trunc, info = env.step(policy(obs))
         uprights.append(float(info["upright"]))
         heights.append(float(info["palm_height"]))
+        drags.append(float(info.get("palm_dragging", 0.0)))
         n_push_steps += int(bool(info.get("pushing", False)))
         steps += 1
         if term or trunc:
             break
+    # Align with Austin eval_policy.py: fall = env terminated only.
     fell = bool(term)
     dx = float(info["x_position"] - x0)
     t = steps * env.unwrapped.dt
@@ -410,6 +152,7 @@ def walk_rollout(env, make_policy, seed):
         "min_upright": float(np.min(uprights)),
         "mean_palm_height": float(np.mean(heights)),
         "min_palm_height": float(np.min(heights)),
+        "palm_drag_frac": float(np.mean(drags)),
         "push_steps": n_push_steps,
     }
 
@@ -420,23 +163,90 @@ def walk_make_env(*, push_force_range=None):
         kwargs["push_force_range"] = push_force_range
         kwargs["push_interval_range"] = (1.0, 2.0)
         kwargs["push_duration"] = 0.1
-    return gym.make("WalkingHand-v1", **kwargs)
+    return gym.make("WalkingHand-v3", **kwargs)
 
 
-def walk_make_walker(env, args=None):
+def walk_make_walker(
+    env,
+    args=None,
+    *,
+    loop: str | None = None,
+    strategy: str | None = None,
+    step_length: float | None = None,
+):
+    """Planar walk strategies: tip|com|cp|wbc|force."""
     raw = env.unwrapped
-    walker = Walk2DController(
-        raw.model,
-        raw.data,
-        dt=raw.dt,
-        frequency=WALK_FREQUENCY,
-        step_length=WALK_STEP_LENGTH,
-        step_height=WALK_STEP_HEIGHT,
-        duty=WALK_DUTY,
-        max_joint_delta=WALK_MAX_JOINT_DELTA,
-        min_palm_height=WALK_MIN_PALM_HEIGHT,
-        balance_scale=WALK_BALANCE_SCALE,
-    )
+    balance = Stand2DController()
+    balance.set_env(raw)
+    kind = loop or (getattr(args, "controller", "cl") if args is not None else "cl")
+    strat = strategy or (getattr(args, "strategy", "tip") if args is not None else "tip")
+    from walking_hand.baseline.tuned_defaults import saved_controller
+    explicit_length = step_length if step_length is not None else getattr(args, "step_length", None)
+    tuned = saved_controller(env, strat, "2d", kind, explicit_length)
+    if tuned is not None:
+        return tuned
+    if step_length is not None:
+        L = float(step_length)
+    elif args is not None and getattr(args, "step_length", None) is not None:
+        L = float(args.step_length)
+    else:
+        L = {
+            "com": float(FSM_STEP_LENGTH),
+            "cp": float(CP_STEP_BIAS),
+            "wbc": 0.0100,
+            "force": -0.0200,
+        }.get(strat, float(WALK_STEP_LENGTH))
+
+    if strat == "wbc":
+        cls = OpenLoopWBCWalk2D if kind == "ol" else ClosedLoopWBCWalk2D
+        walker = cls(raw.model, raw.data, dt=raw.dt, step_length=L)
+        walker.set_env(raw)
+        return walker
+    if strat == "force":
+        walker = HeightForceWalk2D(
+            raw.model, raw.data, dt=raw.dt, closed_loop=(kind == "cl"), step_length=L
+        )
+        walker.set_env(raw)
+        return walker
+    if strat == "com":
+        cls = OpenLoopComFsmWalk2D if kind == "ol" else ClosedLoopComFsmWalk2D
+        kw = dict(
+            step_length=L,
+            settle_steps=GAIT_SETTLE,
+            balance_scale=GAIT_BAL,
+            balance=balance,
+        )
+        if kind == "cl":
+            kw["recover_steps"] = GAIT_RECOVER
+    elif strat == "cp":
+        cls = OpenLoopRaibertWalk2D if kind == "ol" else ClosedLoopRaibertWalk2D
+        if kind == "cl":
+            # Use Raibert's tuned defaults, without shared tip-gait overrides.
+            kw = dict(balance=balance)
+            if step_length is not None or (args is not None and getattr(args, "step_length", None) is not None):
+                kw["step_bias"] = L
+        else:
+            kw = dict(
+                step_bias=L,
+                settle_steps=GAIT_SETTLE,
+                balance_scale=GAIT_BAL,
+                balance=balance,
+            )
+    else:
+        cls = OpenLoopTipWalk2D if kind == "ol" else ClosedLoopTipWalk2D
+        kw = dict(
+            frequency=GAIT_FREQ,
+            step_length=L,
+            step_height=GAIT_H,
+            duty=GAIT_DUTY_C,
+            max_joint_delta=GAIT_DQ,
+            settle_steps=GAIT_SETTLE,
+            balance_scale=GAIT_BAL,
+            balance=balance,
+        )
+        if kind == "cl":
+            kw["recover_steps"] = GAIT_RECOVER
+    walker = cls(raw.model, raw.data, dt=raw.dt, **kw)
     walker.set_env(raw)
     return walker
 
@@ -445,11 +255,12 @@ def walk_run_viewer(args):
     env = walk_make_env(push_force_range=(0.15, 0.35) if args.push else None)
     raw = env.unwrapped
     obs, info = env.reset(seed=0)
-    walker = walk_make_walker(env)
+    walker = walk_make_walker(env, args)
     walker.reset()
     x0 = info["x_position"]
+    strat = getattr(args, "strategy", "tip")
     print(
-        f"viewer: WALK Walk2D  f={WALK_FREQUENCY}Hz  "
+        f"viewer: WALK 2D strategy={strat} loop={args.controller}  "
         f"upright={info['upright']:.3f}  palm={100*info['palm_height']:.1f}cm"
     )
     with mujoco.viewer.launch_passive(raw.model, raw.data) as viewer:
@@ -475,6 +286,13 @@ def walk_run_viewer(args):
     env.close()
 
 
+def _ctrl_id(args) -> str:
+    """Eval-style name: strategy + plane + loop, e.g. tip2d_cl."""
+    strat = getattr(args, "strategy", "tip")
+    loop = getattr(args, "controller", "cl")
+    return f"{strat}2d_{loop}"
+
+
 def walk_print_rows(label, force, args, rows):
     force_s = "off" if force is None else f"{force[0]:.2f}-{force[1]:.2f} N"
     n_ok = sum(r["survived"] for r in rows)
@@ -484,7 +302,7 @@ def walk_print_rows(label, force, args, rows):
     upright = [round(r["mean_upright"], 3) for r in rows]
     ends = [r["ended"] for r in rows]
     cm_cycle = float(np.mean(speed)) / WALK_FREQUENCY
-    print(f"\n=== {label}  Walk2D  push={force_s}  seeds={args.seeds} ===")
+    print(f"\n=== {label}  {_ctrl_id(args)}  push={force_s}  seeds={args.seeds} ===")
     print(
         f"survive {n_ok}/{len(rows)}  speed_cm_s {np.round(speed, 2).tolist()}  "
         f"mean={np.mean(speed):.2f}  cm/cycle≈{cm_cycle:.2f}  "
@@ -497,7 +315,7 @@ def walk_print_rows(label, force, args, rows):
 def walk_run_once(args):
     force = (0.15, 0.35) if args.push else None
     env = walk_make_env(push_force_range=force)
-    rows = [walk_rollout(env, lambda e: walk_make_walker(e), seed) for seed in range(args.seeds)]
+    rows = [walk_rollout(env, lambda e: walk_make_walker(e, args), seed) for seed in range(args.seeds)]
     walk_print_rows("single", force, args, rows)
     env.close()
     if args.out:
@@ -509,7 +327,7 @@ def walk_run_sweep(args):
     all_conditions = []
     for label, force in PUSH_CONDITIONS:
         env = walk_make_env(push_force_range=force)
-        rows = [walk_rollout(env, lambda e: walk_make_walker(e), seed) for seed in range(args.seeds)]
+        rows = [walk_rollout(env, lambda e: walk_make_walker(e, args), seed) for seed in range(args.seeds)]
         walk_print_rows(label, force, args, rows)
         all_conditions.append((label, force, rows))
         env.close()
@@ -519,14 +337,18 @@ def walk_run_sweep(args):
 def walk_write_results(out: Path, conditions, args):
     out.mkdir(parents=True, exist_ok=True)
     meta = {
-        "env_id": "WalkingHand-v1",
+        "env_id": "WalkingHand-v3",
         "git": git_short_hash(),
-        "controller": "Walk2DController",
+        "strategy": getattr(args, "strategy", "tip"),
+        "controller": _ctrl_id(args),
         "frequency": WALK_FREQUENCY,
-        "step_length": WALK_STEP_LENGTH,
+        "step_length": (
+            float(args.step_length)
+            if getattr(args, "step_length", None) is not None
+            else float(WALK_STEP_LENGTH)
+        ),
         "step_height": WALK_STEP_HEIGHT,
         "duty": WALK_DUTY,
-        "min_palm_height": WALK_MIN_PALM_HEIGHT,
         "seeds": args.seeds,
         "push_interval_range": [1.0, 2.0],
         "push_duration": 0.1,
@@ -634,7 +456,7 @@ def walk_write_results(out: Path, conditions, args):
             )
 
     lines = [
-        f"Walk push sweep  env=WalkingHand-v1  Walk2D  "
+        f"Walk push sweep  env=WalkingHand-v3  {meta['controller']}  "
         f"f={WALK_FREQUENCY}Hz  git={meta['git']}  seeds={args.seeds}",
         "",
     ]
@@ -656,7 +478,7 @@ def walk_write_results(out: Path, conditions, args):
             summary_rows,
             out / "survive_rate.png",
             meta["git"],
-            "Walk2D",
+            meta["controller"],
             metric="survive_rate",
             ylabel="Survive rate (no fall)",
             title="Walk vs push — survival",
@@ -666,7 +488,7 @@ def walk_write_results(out: Path, conditions, args):
             summary_rows,
             out / "mean_speed.png",
             meta["git"],
-            "Walk2D",
+            meta["controller"],
             metric="mean_speed_cm_s",
             ylabel="Mean forward speed (cm/s)",
             title="Walk vs push — speed",
@@ -676,7 +498,7 @@ def walk_write_results(out: Path, conditions, args):
             summary_rows,
             out / "mean_palm_height.png",
             meta["git"],
-            "Walk2D",
+            meta["controller"],
             metric="mean_palm_cm",
             ylabel="Mean palm height (cm)",
             title="Walk vs push — palm height",
@@ -707,7 +529,7 @@ def walk_plot_metric_bars(summary_rows, path: Path, git: str, mode: str, *, metr
     ax.set_xticks(x)
     ax.set_xticklabels(conditions)
     ax.set_xlabel("Push condition")
-    ax.set_title(f"{title}  ({mode}, WalkingHand-v1, {git})")
+    ax.set_title(f"{title}  ({mode}, WalkingHand-v3, {git})")
     ax.grid(axis="y", alpha=0.3)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
@@ -718,22 +540,30 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("--mode", choices=["stand", "walk"], default="walk", help="stand or walk (default: walk)")
+    ap.add_argument(
+        "--strategy",
+        choices=["tip", "com", "cp", "wbc", "force"],
+        default="tip",
+        help="tip|com|cp|wbc|force (params from configs/baseline_defaults.json when present)",
+    )
+    ap.add_argument(
+        "--controller",
+        choices=["cl", "ol"],
+        default="cl",
+        help="closed-loop (default) or open-loop walk",
+    )
+    ap.add_argument(
+        "--step-length",
+        type=float,
+        default=None,
+        help=f"tip/foothold step length in meters (tip default {WALK_STEP_LENGTH}, com default {FSM_STEP_LENGTH})",
+    )
     ap.add_argument("--seeds", type=int, default=5, help="independent rollouts to average")
     ap.add_argument("--push", action="store_true", help="apply default horizontal pushes")
     ap.add_argument("--sweep", action="store_true", help="sweep push-force levels; save CSV/plots")
-    ap.add_argument("--out", type=str, default="runs/2d", help="output directory")
+    ap.add_argument("--out", type=str, default="runs/2d_walk", help="output directory")
     ap.add_argument("--render", action="store_true", help="live MuJoCo viewer (mjpython on macOS)")
     args = ap.parse_args()
-
-    if args.mode == "stand":
-        if args.render:
-            stand_run_viewer(args)
-        elif args.sweep:
-            stand_run_sweep(args)
-        else:
-            stand_run_once(args)
-        return
 
     if args.render:
         walk_run_viewer(args)

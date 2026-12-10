@@ -1,56 +1,87 @@
 # Walking Hand
 
-Make a five-finger robotic hand walk in MuJoCo. Classical stand/walk baselines are done; next is RL (pure PPO and tactile PPO) on the same env. Plan and status: [roadmap.md](roadmap.md).
+Make a five-finger robotic hand walk in MuJoCo. Classical **walk** baselines (OL/CL) compare against PPO on the same env. Plan and status: [roadmap.md](roadmap.md).
 
-## Controllers (classical baseline — ready)
+## What's new for teammates (2026-12-09)
 
-| | Planar / locked (`WalkingHand-v3`, v1 alias) | Spatial / unlocked (`WalkingHand-v4`, v2 alias) |
+Pull branch `train/nicole-baselines` (or whatever PR merges this) to get:
+
+| What | Where | In git? |
 | --- | --- | --- |
-| Stand | `Stand2DController` — lean / gyro PD | `Stand3DController` — lean + CoM / Jacobian / height |
-| Walk | `Walk2DController` — elevated tip IK | `Walk3DController` — force-MPC + Bézier tripod |
-| Script | `scripts/run_2d.py` | `scripts/run_3d.py` |
-| Fingers | 2 walking (index+middle; ring curled) | 3 walking (index+middle+ring) |
+| **Tuned planar params** (all 10 OL/CL profiles) | [`configs/baseline_defaults.json`](configs/baseline_defaults.json) | **Yes — commit this** |
+| Loader / builders | `walking_hand/baseline/tuned_defaults.py`, `tip_walk.py`, `com_fsm_walk.py`, `raibert_walk.py`, `wbc_walk.py`, `height_force_walk.py` | Yes |
+| Fair eval harness | `scripts/eval_policy.py` (metrics v9); friction videos too when `--video > 0` | Yes |
+| Compare UI | `scripts/compare_app.py` + `requirements-viz.txt` | Yes |
+| Batch 20-ep robustness | `scripts/run_baseline_robustness.py` | Yes |
+| Record condition videos | `scripts/record_compare_videos.py` → `runs/compare_videos/` | Script yes; **mp4s no** |
+| Local eval CSVs / demo videos | `runs/baseline_results/`, `runs/walk_v1_*/` | **No** (`runs/` gitignored) |
 
-Python class names cannot start with a digit; these mean 2DStand / 2DWalk / 3DStand / 3DWalk.
-
-**Impedance:** high-level controllers output joint targets `q_des`. Low-level tracking is MuJoCo position actuators (`kp=8`, `kv=0.15`). An explicit Python impedance law is still deferred until torque actuators (see roadmap Phase 1).
+**To reproduce a tuned baseline after pull:**
 
 ```bash
 export PYTHONPATH=.
-source .venv/bin/activate   # or: docker compose run --rm mujoco ...
+source .venv/bin/activate
+mjpython scripts/run_2d.py --strategy tip --controller cl --render
+# or fair metrics:
+python scripts/eval_policy.py --controller tip2d_cl --env WalkingHand-v3 \
+  --conditions nominal friction push --episodes 20 --seed-base 1000
+```
 
-python scripts/run_2d.py                      # planar walk (default), 60 s
-python scripts/run_2d.py --mode stand
-python scripts/run_2d.py --mode walk --push
-python scripts/run_2d.py --sweep --out runs/2d
+`run_2d.py` / `eval_policy.py` read **`configs/baseline_defaults.json`** via `tuned_defaults.py`. You do **not** need `runs/baseline_results/*/params.json` for the parameters.
 
-python scripts/run_3d.py                      # spatial walk (default), 60 s
-python scripts/run_3d.py --mode stand
-python scripts/run_3d.py --mode walk --push --sweep
-mjpython scripts/run_3d.py --render           # live viewer (macOS)
+**Compare UI (needs local `runs/` evals):**
 
-# Palm desired vs actual + CoM vs support polygon plots
-python scripts/diagnose_walk.py --dim 2 --seconds 20 --out runs/diag_2d
-python scripts/diagnose_walk.py --dim 3 --seconds 20 --out runs/diag_3d
+```bash
+pip install -r requirements-viz.txt
+streamlit run scripts/compare_app.py
+```
+
+Sessions: **1. Overview** (method checkboxes + Nominal/Friction/Push charts) · **2. Videos** (condition-matched mp4s from `runs/compare_videos/` when recorded).
+
+## Controllers (classical walk baselines)
+
+**Active comparison target: planar only** (`WalkingHand-v3`, 2 walking fingers). Five strategies × OL/CL = **10 tuned controllers**:
+
+| Strategy | Controllers | Notes |
+| --- | --- | --- |
+| **tip** | `tip2d_ol` / `tip2d_cl` | Clocked tip-IK |
+| **com** | `com2d_ol` / `com2d_cl` | CoM-support FSM + foothold IK |
+| **cp** | `cp2d_ol` / `cp2d_cl` | Raibert / CP-style |
+| **wbc** | `wbc2d_ol` / `wbc2d_cl` | Whole-body style walk |
+| **force** | `force2d_ol` / `force2d_cl` | Height / force walk |
+
+CL uses lean / recover helpers (`Stand2D`). Spatial / `*3d_*` baselines were **dropped** (failed tuning gates). Script: `scripts/run_2d.py --strategy tip|com|cp|wbc|force`.
+
+**Tuning bar:** fall rate ≤ 30%, mean forward ≥ 5 cm / 60 s. Fair vs PPO: **20 episodes**, `seed_base=1000`, conditions `nominal` / `friction` / `push` (see `runs/baseline_results/robustness/` locally).
+
+**Impedance:** high-level controllers output joint targets `q_des`. Low-level tracking is MuJoCo position actuators (`kp=8`, `kv=0.15`).
+
+```bash
+export PYTHONPATH=.
+source .venv/bin/activate
+
+python scripts/eval_policy.py --controller tip2d_cl --env WalkingHand-v3 --conditions nominal --episodes 5
+python scripts/run_2d.py --strategy com --controller ol --seeds 5
 ```
 
 ## For RL teammates (Phase 3)
 
-Classical baselines are stable enough to compare against. Suggested next work:
+Classical walk baselines above are the comparison target. Suggested next work:
 
-1. **Pure PPO** on `WalkingHand-v4` (spatial) and/or `WalkingHand-v3` (planar).
-2. **Tactile PPO** on `WalkingHandTactile-v4` / `v3` — same policy/actions, + fingertip touch in obs.
-3. Optional **residual PPO** around stand: `scripts/train_residual_ppo.py` (`Stand3DController` + residual).
+1. **Pure PPO** on `WalkingHand-v3` (planar; matches current baselines) and/or `WalkingHand-v4` (spatial).
+2. **Tactile PPO** on `WalkingHandTactile-v3` / `v4`.
+3. Optional **residual PPO** around stand: `scripts/train_residual_ppo.py`.
 
-Shared rules (see `CLAUDE.md`):
+Shared rules (see `CLAUDE.md` / `AGENTS.md`):
 
-- Same env version, limits, friction/push randomization for both RL policies.
+- Same env version, limits, friction/push randomization for fair compares.
 - Training branches: `train/<name>-<topic>`; rebase after any `[ENV]` merge.
-- Keep checkpoints out of git (`runs/`, `checkpoints/`, … already gitignored).
+- Keep checkpoints out of git (`runs/` is gitignored).
 - Record env id + git hash with every result.
 
+Existing planar PPO runs (local only): `walk_v1_slip30` → `walk_v1_slip50` → `walk_v1_push` (slip penalty curriculum, then push DR). Skip `stand_test_*` for walk comparisons.
+
 ```bash
-# residual around Stand3D (needs stable-baselines3)
 pip install stable-baselines3
 python scripts/train_residual_ppo.py --base-mode spatial --timesteps 100000 --out runs/residual_ppo
 ```
@@ -63,21 +94,15 @@ models/thing_hand/           Thing hand MJCF (planar / spatial / free)
 walking_hand/
   envs/                      Gymnasium ThingHandWalkEnv
   baseline/
-    stand2d.py               Stand2DController
-    stand3d.py               Stand3DController (+ ResidualPolicyWrapper)
-    walk2d.py                Walk2DController
-    walk3d.py                Walk3DController
-    finger_ik.py             Tip Jacobian IK
-    force_mpc.py             CoM → tip GRFs (3D walk)
-    viewer_markers.py        Optional 3D viewer overlays
-scripts/
-  run_2d.py / run_3d.py      Classical stand/walk eval
-  diagnose_walk.py           Palm desired vs actual + CoM vs support plots
-  train_residual_ppo.py      Residual PPO around Stand3D
-  check_env.py / view.py / render.py
-configs/3d_balance.yaml      Spatial eval defaults
+    tip_walk.py / com_fsm_walk.py / raibert_walk.py / wbc_walk.py
+    height_force_walk.py     force strategy
+    tuned_defaults.py        loads configs/baseline_defaults.json
+    stand2d.py / stand3d.py  lean helpers / residual stand
+scripts/                     See scripts/README.md
+configs/baseline_defaults.json   ★ Tuned planar OL/CL params (commit this)
+runs/                        Local only (gitignored): evals, videos, PPO zips
 roadmap.md                   Plan, phases, env changelog
-CLAUDE.md                    Contributor / agent workflow
+CLAUDE.md / AGENTS.md        Contributor / agent workflow
 ```
 
 ## Gymnasium environments

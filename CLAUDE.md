@@ -4,7 +4,7 @@ Read this before doing any work in this repo. These rules apply to every contrib
 
 ## Project in one paragraph
 
-A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Classical baselines are implemented (`Stand2D` / `Walk2D` on planar `WalkingHand-v1`; `Stand3D` / `Walk3D` on spatial `WalkingHand-v2`). Next work is pure RL and tactile RL (PPO) on the same environments. Plan, status, and env changelog: `roadmap.md`. Setup and API: `README.md`.
+A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. **Active classical baselines** are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. Compare vs PPO with `scripts/eval_policy.py` and `scripts/compare_app.py`. Plan/status: `roadmap.md`. Setup: `README.md` (“What’s new for teammates”).
 
 ## Rules
 
@@ -51,10 +51,10 @@ Rules for env changes:
 
 | Script | Env | Controllers |
 | --- | --- | --- |
-| `scripts/run_2d.py` | `WalkingHand-v1` | `Stand2DController`, `Walk2DController` |
-| `scripts/run_3d.py` | `WalkingHand-v2` | `Stand3DController`, `Walk3DController` |
+| `scripts/run_2d.py` | `WalkingHand-v3` | tip / com / cp / wbc / force × OL/CL (tuned JSON) |
+| `scripts/eval_policy.py` | same | Fair nominal / friction / push metrics (+ optional videos) |
 
-Modules live under `walking_hand/baseline/` (`stand2d.py`, `stand3d.py`, `walk2d.py`, `walk3d.py`, `finger_ik.py`, `force_mpc.py`). Action space is 9-D; baseline eval episodes are 60 s via `max_episode_steps=3000`.
+Params: `configs/baseline_defaults.json` via `tuned_defaults.py`. Modules: `tip_walk.py`, `com_fsm_walk.py`, `raibert_walk.py`, `wbc_walk.py`, `height_force_walk.py`, `stand2d.py`. Action space 9-D; eval episodes 60 s (`max_episode_steps=3000`). Spatial 3D classical baselines are not the active compare target.
 
 ## CI (`.github/workflows/`)
 
