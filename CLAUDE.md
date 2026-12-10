@@ -68,17 +68,18 @@ These hold for classical, pure RL and tactile RL alike. Changing one is a team d
 
 **Balance on the fingertips.** No base rotation joint may hold the hand up. `base_limit_frac` must be about 0 in nominal eval.
 
-**What counts as walking.** Rules R1–R5, defined once in `scripts/rl_common.py` (`GaitTracker`) and used by both training and eval. Contact means floor force above 1 mN.
+**What counts as walking.** Rules R1–R6, defined once in `scripts/rl_common.py` (`GaitTracker`) and used by both training and eval. Contact means floor force above 1 mN.
 
 | Rule | Meaning | Eval threshold |
 | --- | --- | --- |
-| R1 no flight | At least one walking fingertip is on the floor. | No gap longer than 1 control step (0.02 s). |
+| R1 no flight | At least one walking fingertip is on the floor. | No gap at all: 0 control steps (0.02 s each) with no fingertip down. |
 | R2 alternation | The same finger never takes two steps in a row. A step is a touchdown after ≥ 0.06 s in the air. | No repeats. |
 | R3 fingertips only | No other part of the hand touches the floor. | Zero non-fingertip load. |
 | R4 no sliding | A fingertip on the floor does not slide. | Mean sliding speed ≤ 1 cm/s. |
 | R5 no tapping | A lifted fingertip stays up at least 0.06 s. | ≤ 0.1 short re-contacts per second. |
+| R6 balanced stance | Every walking fingertip carries its share of the weight, not one finger with the other only dabbing. | Each fingertip carries ≥ 0.6 / n of the fingertip load: 30% with 2 fingers, 20% with 3. |
 
-`walk_rules_ok` is true only if all five pass.
+`walk_rules_ok` is true only if all six pass.
 
 **Fair comparison.**
 

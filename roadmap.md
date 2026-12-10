@@ -1,7 +1,7 @@
 # Walking Hand: Project Roadmap
 
 Team: Nicole Shen, Tien-Hao (Austin) Chen, Cheng-Yi Chen
-Drafted: 2026-11-13 · Updated: 2026-12-09
+Drafted: 2026-11-13 · Updated: 2026-12-10
 Final deadline: TBD
 
 How to edit this file: see `CLAUDE.md`, rule 1. Project rules (walking definition, fair comparison) are in `CLAUDE.md`, rule 5. Full run logs before 2026-12-09 are in git history (`git show 1e7e2e4:roadmap.md`).
@@ -22,10 +22,11 @@ Question: how much does touch sensing help learned walking when friction changes
 | --- | --- |
 | Env | `WalkingHand-v3` (planar, 2 fingers) and `v4` (spatial, 3 fingers). Pitch-limit support removed (PR #7). |
 | Classical baselines | Work on v1/v2, but they leaned on the pitch limit. Need retuning for v3/v4. |
-| Pure RL, 2 fingers | v1 models still walk on v3 without retraining. Friction and push sweeps on v3 not run yet. |
+| Pure RL, 2 fingers | Retrained on v3 under rules R1–R6, 3 seeds. Passes all rules in 60% of nominal episodes, no falls. |
 | Pure RL, 3 fingers | Not started. |
-| Tactile RL | Not started. |
-| Evaluation | Tooling done. Final comparison not run. |
+| Tactile RL, 2 fingers | Retrained on v3 with the same config, 3 seeds. Passes all rules in 35–47% of nominal episodes. |
+| Tactile RL, 3 fingers | Not started. |
+| Evaluation | v3 pure vs tactile done for 2 fingers. Seed spread is larger than the gap, so no tactile effect shown yet. |
 
 ## Key decisions
 
@@ -39,10 +40,13 @@ Question: how much does touch sensing help learned walking when friction changes
 | 2026-12-07 | Report fall rate together with `walk_rules_ok`. | Under pushes PPO avoids falling by breaking the rules. |
 | 2026-12-08 | Old v1 models on v3 keep the old v1 stand pose as their residual base. | The v3 stand pose already includes the learned correction. |
 | 2026-12-09 | Docker installs CPU-only PyTorch (`requirements-train.txt`). | The default CUDA build crashes in Docker on Apple-silicon Macs. The container has no GPU. |
+| 2026-12-09 | Retrain v3 from scratch with the 9-stage curriculum `scripts/curriculum_v3.sh`. | The v1 models were lost and had been trained with the pitch limit. |
+| 2026-12-09 | Training penalizes standing still and short re-contacts. | Without them, policies stood still or skated instead of walking. |
+| 2026-12-09 | Add R6 balanced stance and drop R1's 1-step tolerance. | Every v3 policy stood on one finger and hopped through 1-step gaps while passing R1–R5. |
 
 ## Open decisions
 
-- Add a symmetry rule R6? The best policy limps: the middle finger is on the floor about 90% of the time.
+- Require a double-support phase? One tactile seed hands over between fingers with no overlap, which looks like hopping.
 - Who retunes the classical baselines for v3/v4, and by when?
 - Switch to torque actuators? Optional.
 
@@ -59,7 +63,7 @@ Done:
 
 Open:
 
-- [ ] Touch sensors may miss some fingertip contacts. Check before tactile RL.
+- [x] Touch sensors match fingertip floor contacts on v3, checked over 6000 steps.
 - [ ] `check_env.py` hold test reads the wrong part of the tactile observation (see Risks).
 - [ ] Optional: torque actuators.
 
@@ -83,37 +87,43 @@ Done:
 - Pre-training check `scripts/preflight.py`: right branch, up to date with `main`, current env id.
 - Training guard: ends an episode when the walking rules are broken, the palm drags, or the hand tilts past the old limits.
 - Draft configs `configs/ppo_pure_v3.json` and `configs/ppo_pure_v4.json`.
-- Training and eval run in Docker on Apple-silicon Macs. See README, "PPO training in Docker".
-- 2-finger models trained on v1 (models are not in git):
+- Training penalties for R6 and for every step with no fingertip down: `--stance-penalty`, `--flight-penalty`.
+- 2-finger v3 models under rules R1–R6, commit `f9c66d6`, models backed up outside the repo.
 
-| Model | Stage | Result on v1 | Result on v3, nominal |
-| --- | --- | --- | --- |
-| `stand_test_v1_residual` | Stand | Stands on its fingertips in 3/3 episodes. | Not run |
-| `walk_v1_slip50` | Walk | Passes all walking rules in 3/3 episodes, 2.5–3.2 cm/s. | Not run |
-| `walk_v1_push` | Pushes and friction | Best model. Passes the rules in 95% of episodes, 2.8 cm/s. Fails at pushes of 0.6 N or more. | Passes the rules in 20/20 episodes, 2.7 cm/s, no falls. |
+| Model, share of 20 nominal episodes passing R1–R6 | s0 | s1 | s2 | Mean |
+| --- | --- | --- | --- | --- |
+| Pure, walk stage `pure_v3s_*_8r4b` | 45% | 75% | 60% | 60% |
+| Tactile, walk stage `tact_v3s_*_8r4b` | 95% | 45% | 0% | 47% |
+| Pure, after pushes `pure_v3s_*_9push` | 60% | 100% | 20% | 60% |
+| Tactile, after pushes `tact_v3s_*_9push` | 95% | 10% | 0% | 35% |
+
+- Failing seeds mostly break R6 or R4: one finger still carries most of the load, or the planted tip slides.
+- Training and eval run in Docker on Apple-silicon Macs. See README, "PPO training in Docker".
 
 Next:
 
-1. Run the friction and push sweeps for `walk_v1_push` on v3.
-2. Fine-tune the 2-finger models on v3.
+1. Train 5–10 seeds each for pure and tactile to separate the tactile effect from seed spread.
+2. Tighten sliding: good seeds still slide about 0.4 m per metre walked.
 3. Check whether the failures at 0.6 N and above come from backward pushes.
-4. 3-finger stand test on v4.
-5. Freeze the config. Train at least 3 seeds with the same budget.
-6. Tactile RL with the same config.
+4. 3-finger stand and walk on v4 under rules R1–R6.
+5. Freeze the config before the final comparison.
 
 ### Phase 4: Evaluation (tooling done)
 
 Done:
 
-- `scripts/eval_policy.py`: falls, distance, fingertip slip, walking rules, push survival. Metrics version 9.
-- First comparison on v1 (to be redone on v3):
+- `scripts/eval_policy.py`: falls, distance, fingertip slip, walking rules, push survival. Metrics version 10.
+- v3 pure vs tactile, 2 fingers, final `*_9push` models, 3 seeds × 20 episodes:
 
-| Condition | `walk_v1_push` passes rules | Walk2D passes rules |
+| Condition | Pure: passes R1–R6 / falls | Tactile: passes R1–R6 / falls |
 | --- | --- | --- |
-| Nominal | 95% | 0% |
-| Friction 0.3–2.0 | 35–100% | not measured |
-| Push 0.2–0.4 N | 55–95% | not measured |
-| Push 0.6–1.2 N | 0% | not measured |
+| Nominal | 55% / 0% | 35% / 2% |
+| Friction 0.1 | 30% / 0% | 2% / 2% |
+| Friction 0.3–2.0 | 40–68% / 0% | 28–43% / 2% |
+| Push 0.2–0.4 N | 28–48% / 2–12% | 3–13% / 2% |
+| Push 0.6–1.2 N | 0–7% / 55–70% | 2–12% / 2–40% |
+
+- Under large pushes tactile rarely falls but breaks R1 and R3, so it survives by breaking the rules.
 
 Next:
 
@@ -146,6 +156,7 @@ Next:
 - **Weak backward recovery.** Fingertips reach only 1.6 cm behind the center of mass, so large backward pushes may be impossible to catch (estimate).
 - **`check_env.py` hold test is wrong.** On the tactile env it reads touch values as the previous action, so it tests a random gait, not standing. Fix through an `[ENV]` PR.
 - **Unfair comparison.** See `CLAUDE.md`, rule 5.
+- **No side balance on v3.** The planar base cannot roll, so v3 results only test front-back balance. Side balance needs v4.
 
 ## Ownership
 
@@ -171,6 +182,7 @@ Next:
 | v7 | 2026-12-06 | Added walking rules R1–R3. |
 | v8 | 2026-12-07 | Added R4 (no sliding) and R5 (no tapping). |
 | v9 | 2026-12-07 | R5 allows up to 0.1 short re-contacts per second. |
+| v10 | 2026-12-09 | R1 allows no gap at all. Added R6 balanced stance, part of `walk_rules_ok`. |
 
 ## Env changelog
 

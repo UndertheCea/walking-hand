@@ -177,7 +177,7 @@ def check_walking_rules() -> None:
         fail(CLAUDE, None, "rule 5", "section '### 5. Project rules for every controller' is missing.")
         return
     rows = {c[0].split()[0]: c for _, c in table_rows(list(enumerate(text.splitlines(), 1)))
-            if c and re.match(r"R[1-5]\b", c[0])}
+            if c and re.match(r"R[1-6]\b", c[0])}
     ev, rl = constants(EVAL), constants(RL_COMMON)
 
     def fmt(x: float) -> str:
@@ -188,8 +188,9 @@ def check_walking_rules() -> None:
         "R2": f"{fmt(rl.get('MIN_SWING', 0) * CONTROL_DT)} s",
         "R4": f"{fmt(ev.get('SLIP_SPEED_MAX', 0) * 100)} cm/s",
         "R5": f"{fmt(ev.get('RECONTACT_RATE_MAX', 0))} short re-contacts",
+        "R6": f"≥ {fmt(rl.get('STANCE_SHARE', 0))} / n",
     }
-    for rule in ("R1", "R2", "R3", "R4", "R5"):
+    for rule in ("R1", "R2", "R3", "R4", "R5", "R6"):
         if rule not in rows:
             fail(CLAUDE, None, "rule 5, walking rules", f"{rule} missing from the walking-rules table.")
             continue
