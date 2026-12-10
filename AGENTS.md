@@ -2,9 +2,20 @@
 
 Read this before doing any work in this repo. These rules apply to every contributor and every coding agent.
 
+The full rules are in `CLAUDE.md`. Current progress is in `roadmap.md` and `README.md`.
+
 ## Project in one paragraph
 
-A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. **Active classical baselines** are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. Compare vs PPO with `scripts/eval_policy.py` and `scripts/compare_app.py`. Plan/status: `roadmap.md`. Setup: `README.md` (“What’s new for teammates”).
+A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Project scope is planar 2-finger `WalkingHand-v3` (old ids `v1`/`v0` are aliases). Spatial 3-finger `WalkingHand-v4` remains in the repo and is outside the project scope. Active classical baselines are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. The current comparison uses metrics v10, `configs/comparison_runs.json`, `scripts/eval_policy.py`, and `scripts/compare_app.py`. Plan, status, and env changelog: `roadmap.md`. Setup: `README.md`.
+
+## Current progress
+
+- Ten planar classical profiles are tuned and evaluated with metrics v10.
+- The frozen comparison covers 14 methods: those ten profiles plus four v3 PPO checkpoints.
+- Demonstration videos are up to 30 seconds and use the tracking camera.
+- Comparison data lives in `runs/comparison/` and `runs/compare_videos/`. Those folders are not in git.
+- The report draft is `report.tex`. Team review, the narrated video, and the submission ZIP are still open.
+- Work reaches `main` through a pull request. Do not push to `main`.
 
 ## Rules
 
@@ -13,6 +24,7 @@ A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. **Acti
 - Before starting, read `roadmap.md`, including the **Env changelog**, so you know the current env version and open decisions.
 - When you finish or change work, update `roadmap.md` in the same branch: tick checkboxes, add tasks, record decisions. Keep entries short and factual.
 - Do not delete other people’s tasks or notes. If something looks wrong, add a note instead.
+- Follow the roadmap writing rules in `CLAUDE.md`, rule 1.
 
 ### 2. Never push to `main`
 
@@ -44,8 +56,17 @@ Rules for env changes:
 
 - Training work lives on branches named `train/<name>-<topic>`.
 - After any `[ENV]` PR merges, rebase every open training branch onto `main` before training further or reporting results.
-- Record env id (e.g. `WalkingHand-v2`) and the `main` / branch git hash with every saved model and results file.
+- Record env id (e.g. `WalkingHand-v3`) and the `main` / branch git hash with every saved model and results file.
 - Pure RL and tactile RL must always be compared on the same env version with the same settings.
+
+### 5. Project rules for every controller
+
+These hold for classical, pure RL and tactile RL alike. The walking-rule table and thresholds are in `CLAUDE.md`, rule 5.
+
+- The hand must balance on its fingertips. `base_limit_frac` must be about 0 in nominal eval.
+- Walking means passing rules R1–R6. Report fall rate together with `walk_rules_ok`.
+- Any change to what `scripts/eval_policy.py` measures bumps `METRICS_VERSION`.
+- `runs/` is not in git. Keep a copy of every model named in the roadmap outside the repo.
 
 ## Classical baseline (do not regress without reason)
 
@@ -62,12 +83,14 @@ Params: `configs/baseline_defaults.json` via `tuned_defaults.py`. Modules: `tip_
 | --- | --- | --- |
 | `ci.yml`, job **Model and env checks** | every PR and push to `main` | installs deps, byte-compiles, `check_joints.py`, `check_env.py` |
 | `ci.yml`, job **Env change rules** | every PR | if env files changed: title must start with `[ENV]`, `roadmap.md` changed, no training mix-in |
+| `ci.yml`, job **Docs rules** | every PR and push to `main` | `scripts/check_docs.py`: roadmap structure and style, metrics version, env ids, and walking-rule thresholds |
 | `docker.yml` | PRs/pushes touching Docker/requirements | builds image and runs env checks offscreen |
 | `delete-merged-branch.yml` | PR merged | deletes the PR branch |
 
 ```bash
 docker compose run --rm -w /workspace/models/thing_hand mujoco python check_joints.py
 docker compose run --rm mujoco python -W ignore scripts/check_env.py
+python scripts/check_docs.py
 ```
 
 ## Working in the repo

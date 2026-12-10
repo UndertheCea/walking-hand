@@ -2,7 +2,7 @@
 
 Team: Nicole Shen, Tien-Hao (Austin) Chen, Cheng-Yi Chen
 Drafted: 2026-11-13 · Updated: 2026-12-10
-Final deadline: TBD
+Final deadline: 2026-12-11 23:59 (course deadline)
 
 How to edit this file: see `CLAUDE.md`, rule 1. Project rules (walking definition, fair comparison) are in `CLAUDE.md`, rule 5. Full run logs before 2026-12-09 are in git history (`git show 1e7e2e4:roadmap.md`).
 
@@ -20,13 +20,14 @@ Question: how much does touch sensing help learned walking when friction changes
 
 | Area | Status |
 | --- | --- |
-| Env | `WalkingHand-v3` (planar, 2 fingers) and `v4` (spatial, 3 fingers). Pitch-limit support removed (PR #7). |
-| Classical baselines | Planar v3 controllers tip, com, cp, wbc, and force are tuned for open loop and closed loop. Spatial 3D baselines are not the active comparison. |
+| Env | Project scope is planar 2-finger `WalkingHand-v3`. Pitch-limit support removed (PR #7). |
+| Classical baselines | Ten planar v3 profiles are tuned. TIP CL travels 60.7 cm nominally. None of the ten passes all walking rules. |
 | Pure RL, 2 fingers | Retrained on v3 under rules R1–R6, 3 seeds. Passes all rules in 60% of nominal episodes, no falls. |
-| Pure RL, 3 fingers | Not started. |
+| Pure RL, 3 fingers | Not used. The project stays on planar 2-finger walking. |
 | Tactile RL, 2 fingers | Retrained on v3 with the same config, 3 seeds. Passes all rules in 35–47% of nominal episodes. |
-| Tactile RL, 3 fingers | Not started. |
-| Evaluation | v3 pure vs tactile done for 2 fingers. Seed spread is larger than the gap, so no tactile effect shown yet. |
+| Tactile RL, 3 fingers | Not used. The project stays on planar 2-finger walking. |
+| Evaluation | Project comparison covers 14 methods and 4,200 metrics-v10 episodes. Push-trained pure PPO seed 1 passes all rules in 20/20 nominal episodes. |
+| Report | Draft report and figures are ready for team review. The narrated video and submission ZIP are still open. |
 
 ## Key decisions
 
@@ -44,6 +45,8 @@ Question: how much does touch sensing help learned walking when friction changes
 | 2026-12-09 | Training penalizes standing still and short re-contacts. | Without them, policies stood still or skated instead of walking. |
 | 2026-12-09 | Add R6 balanced stance and drop R1's 1-step tolerance. | Every v3 policy stood on one finger and hopped through 1-step gaps while passing R1–R5. |
 | 2026-12-09 | Planar classical baselines are tip, com, cp, wbc, and force, open loop and closed loop. | These are the comparison controllers on `WalkingHand-v3`. |
+| 2026-12-10 | The project comparison uses metrics v10, 20 episodes, and separate 30-second clips. | Charts use the 60-second evaluations. Videos are demonstrations only. |
+| 2026-12-10 | Stay on planar 2-finger `WalkingHand-v3`. Do not use 3-finger walking. | The current comparison, report, and submission use the 2-finger planar task. |
 
 ## Open decisions
 
@@ -73,12 +76,12 @@ Done:
 
 - Planar v3: tip, com, cp, wbc, and force, each open loop and closed loop.
 - Tuned parameters live in `configs/baseline_defaults.json`.
-- Fair comparison uses `scripts/run_baseline_robustness.py` and `scripts/compare_app.py`.
+- Fair comparison uses metrics v10 and `scripts/compare_app.py`.
 - Spatial 3D baselines are not the active comparison target.
 
 Open:
 
-- [ ] Spatial 3-finger walk on v4, if that comparison returns as a goal.
+- [ ] Spatial 3-finger walk on v4. Not planned: the project stays on planar 2-finger walking.
 
 ### Phase 3: RL training (in progress)
 
@@ -106,7 +109,7 @@ Next:
 1. Train 5–10 seeds each for pure and tactile to separate the tactile effect from seed spread.
 2. Tighten sliding: good seeds still slide about 0.4 m per metre walked.
 3. Check whether the failures at 0.6 N and above come from backward pushes.
-4. 3-finger stand and walk on v4 under rules R1–R6.
+4. 3-finger stand and walk on v4 is not planned. The project stays on planar 2-finger walking.
 5. Freeze the config before the final comparison.
 
 ### Phase 4: Evaluation (tooling done)
@@ -126,18 +129,35 @@ Done:
 
 - Under large pushes tactile rarely falls but breaks R1 and R3, so it survives by breaking the rules.
 - Baseline comparison uses 20 episodes, `seed_base` 1000, and the nominal, friction, and push conditions.
+- The frozen project comparison is in `runs/comparison/`: 14 methods, 4,200 episodes, metrics v10.
+- All ten planar classical profiles were reevaluated: 3,000 episodes across 150 condition groups.
+- Nominal classical results have no environment falls, and no episodes pass all R1–R6 rules.
+- Four v3 PPO checkpoints were reevaluated: 1,200 episodes. Pure uses seed 1 and tactile uses seed 0.
+
+| Nominal result, 20 episodes | Distance | Falls | Passes R1–R6 |
+| --- | --- | --- | --- |
+| TIP CL | 60.7 cm | 0/20 | 0/20 |
+| Pure PPO, push-trained, seed 1 | 118.8 cm | 0/20 | 20/20 |
+| Tactile PPO, push-trained, seed 0 | 103.5 cm | 1/20 | 19/20 |
+
+- These selected checkpoints do not isolate a tactile effect.
+- The comparison app loads this dataset and 210 indexed clips of up to 30 seconds.
 
 Next:
 
-- [ ] Run all controllers on v3/v4: nominal, low and high friction, push sweep.
-- [ ] 50–100 episodes per controller and condition, fixed seeds.
-- [ ] One script for CSV, plots and a few videos.
+1. Review the report draft with the team.
+2. Record the narrated 2–3 minute video.
+3. Pack the submission ZIP, including the local comparison data.
+4. Open a pull request from `train/nicole-baselines` into `main`.
 
 ### Phase 5: Report and presentation
 
-- [ ] Comparison plots across controllers.
-- [ ] Failure cases.
-- [ ] What touch sensing did and did not improve.
+- [x] Comparison plots across controllers: v10 figures in `report_assets/figures/`.
+- [x] Failure cases: palm support versus environmental falls discussed in `report.tex`.
+- [x] What touch sensing did and did not improve: checkpoint comparison and training-seed limitation in the report draft.
+- [x] Four-page IEEE report compiled and visually checked; source package includes figures and the frozen comparison summary.
+- [ ] Team review of `report.tex`: authors, manipulation scope, class baseline coverage, and final presentation.
+- [ ] Narrated 2–3 minute video and complete-work submission ZIP.
 
 ## Classical controller map
 

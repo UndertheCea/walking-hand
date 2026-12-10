@@ -4,7 +4,7 @@ Read this before doing any work in this repo. These rules apply to every contrib
 
 ## Project in one paragraph
 
-A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Current envs: planar 2-finger `WalkingHand-v3` and spatial 3-finger `WalkingHand-v4` (old ids `v1`/`v2` are aliases). Active classical baselines are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. Compare vs PPO with `scripts/eval_policy.py` and `scripts/compare_app.py`. Plan, status, and env changelog: `roadmap.md`. Setup: `README.md`.
+A MuJoCo “Thing” hand (`models/thing_hand/`) walks on its fingertips. Project scope is planar 2-finger `WalkingHand-v3` (old ids `v1`/`v0` are aliases). Spatial 3-finger `WalkingHand-v4` remains in the repo and is outside the project scope. Active classical baselines are planar (`WalkingHand-v3`): tip / com / cp / wbc / force × OL/CL, params in `configs/baseline_defaults.json`. The current comparison uses metrics v10 and `configs/comparison_runs.json`, with `scripts/eval_policy.py` and `scripts/compare_app.py`. Plan, status, and env changelog: `roadmap.md`. Setup: `README.md`.
 
 ## Rules
 

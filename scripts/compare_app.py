@@ -1,220 +1,77 @@
 #!/usr/bin/env python3
-"""Streamlit UI: baseline vs PPO walk comparison (nominal / friction / push).
-
-Run from the walking-hand repo root:
-
-    pip install -r requirements-viz.txt
-    streamlit run scripts/compare_app.py
-"""
-
+"""Visualize the registered v10 comparison and matching 30-second demonstration clips."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
-
 import pandas as pd
 import streamlit as st
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+from comparison_data import (CATALOG_PATH, REPO_ROOT, MethodRun, clip_info, load_catalog,
+                             load_summary, resolve_video as resolve_catalog_video)
+
 RUNS = REPO_ROOT / "runs"
-BASELINE_ROOT = RUNS / "baseline_results"
-ROBUST_ROOT = BASELINE_ROOT / "robustness"
-COMPARE_VIDEO_ROOT = RUNS / "compare_videos"
-
-BASELINE_STRATEGIES = ("tip", "com", "cp", "wbc", "force")
-BASELINE_MODES = ("2d_ol", "2d_cl")
-RL_WALK_RUNS = ("walk_v1_push", "walk_v1_slip30", "walk_v1_slip50")
-
-# Shared plot / ranking metrics (no fall-rate comparison).
+RATE_METRICS = {"finished_rules_rate_mean", "walk_rules_ok_mean", "fall_rate_mean",
+                "palm_drag_frac_mean", "push_survival_rate_mean",
+                *(f"r{i}_ok_mean" for i in range(1, 7))}
+LOWER_IS_BETTER = {"fall_rate_mean", "palm_drag_frac_mean", "slip_total_m_mean"}
 METRIC_OPTIONS = [
+    ("finished_rules_rate_mean", "Finished + all walking rules"),
     ("distance_m_mean", "Distance (m)"),
     ("mean_speed_mps_mean", "Speed (m/s)"),
+    ("walk_rules_ok_mean", "All walking rules (R1–R6)"),
+    ("fall_rate_mean", "Environment falls"),
+    ("palm_drag_frac_mean", "Palm contact time"),
     ("slip_total_m_mean", "Slip (m)"),
-    ("walk_rules_ok_mean", "Walk rules OK"),
     ("push_survival_rate_mean", "Push survival"),
+    *((f"r{i}_ok_mean", f"R{i} pass rate") for i in range(1, 7)),
 ]
-
 RANK_COLS = [
     ("label", "Method"),
-    ("family", "Family"),
     ("distance_m_mean", "Distance (m)"),
-    ("mean_speed_mps_mean", "Speed (m/s)"),
+    ("finished_rules_rate_mean", "Finished + rules"),
+    ("fall_rate_mean", "Falls"),
+    ("walk_rules_ok_mean", "R1–R6 pass"),
+    ("palm_drag_frac_mean", "Palm contact"),
     ("slip_total_m_mean", "Slip (m)"),
-    ("walk_rules_ok_mean", "Walk rules OK"),
     ("push_survival_rate_mean", "Push survival"),
     ("episodes", "Episodes"),
 ]
 
 
-@dataclass(frozen=True)
-class MethodRun:
-    method_id: str
-    label: str
-    family: str
-    summary_path: Path
-    video_dirs: tuple[Path, ...]
-    robust_summary_path: Path | None
-    # Legacy nominal demo clip (baseline run folder); only used for condition=nominal fallback.
-    legacy_nominal_video: Path | None
-
-
-def _baseline_id(strategy: str, mode: str) -> str:
-    return f"{strategy}{mode}"
-
-
-def _friendly_baseline(strategy: str, mode: str) -> str:
-    return f"{strategy.upper()} 2D {'OL' if mode.endswith('ol') else 'CL'}"
-
-
-def _first_existing(paths: Iterable[Path]) -> Path | None:
-    for path in paths:
-        if path.is_file():
-            return path
-    return None
-
-
-def _video_dirs_for(method_id: str, *extra: Path) -> tuple[Path, ...]:
-    return (
-        COMPARE_VIDEO_ROOT / method_id / "videos",
-        COMPARE_VIDEO_ROOT / method_id,
-        ROBUST_ROOT / method_id / "videos",
-        *extra,
-    )
-
-
-def resolve_video(
-    method: MethodRun,
-    condition: str,
-    value: float | None = None,
-    seed: int = 1000,
-) -> Path | None:
-    """Return the mp4 for this method/condition/value, or None if not recorded yet."""
-    names: list[str] = []
-    if condition == "nominal" or value is None:
-        names = [f"nominal_seed{seed}.mp4", "nominal_seed1000.mp4"]
-    else:
-        # eval_policy names: friction_0.3_seed1000.mp4 / push_0.6_seed1000.mp4
-        for vstr in (str(value), f"{value:g}", f"{float(value)}"):
-            names.append(f"{condition}_{vstr}_seed{seed}.mp4")
-            names.append(f"{condition}_{vstr}_seed1000.mp4")
-        # de-dupe preserving order
-        names = list(dict.fromkeys(names))
-
-    candidates: list[Path] = []
-    for d in method.video_dirs:
-        for name in names:
-            candidates.append(d / name)
-    if condition == "nominal" and method.legacy_nominal_video is not None:
-        candidates.append(method.legacy_nominal_video)
-    return _first_existing(candidates)
-
-
 def discover_methods() -> dict[str, MethodRun]:
-    methods: dict[str, MethodRun] = {}
-
-    for strategy in BASELINE_STRATEGIES:
-        for mode in BASELINE_MODES:
-            run_dir = BASELINE_ROOT / strategy / mode
-            summary = run_dir / "eval" / "summary.csv"
-            if not summary.is_file():
-                continue
-            method_id = _baseline_id(strategy, mode)
-            robust = ROBUST_ROOT / method_id / "summary.csv"
-            legacy = _first_existing(
-                [
-                    run_dir / "eval" / "videos" / "nominal_seed1000.mp4",
-                    run_dir / "video.mp4",
-                ]
-            )
-            methods[method_id] = MethodRun(
-                method_id=method_id,
-                label=_friendly_baseline(strategy, mode),
-                family="baseline",
-                summary_path=summary,
-                video_dirs=_video_dirs_for(
-                    method_id,
-                    run_dir / "eval" / "videos",
-                ),
-                robust_summary_path=robust if robust.is_file() else None,
-                legacy_nominal_video=legacy,
-            )
-
-    for run_name in RL_WALK_RUNS:
-        run_dir = RUNS / run_name
-        summary = run_dir / "eval" / "summary.csv"
-        if not summary.is_file():
-            continue
-        legacy = _first_existing(
-            [
-                run_dir / "eval" / "videos" / "nominal_seed1000.mp4",
-                run_dir / "video.mp4",
-            ]
-        )
-        methods[run_name] = MethodRun(
-            method_id=run_name,
-            label=f"PPO {run_name}",
-            family="rl",
-            summary_path=summary,
-            video_dirs=_video_dirs_for(
-                run_name,
-                run_dir / "eval" / "videos",
-            ),
-            robust_summary_path=summary,
-            legacy_nominal_video=legacy,
-        )
-
-    return methods
+    return load_catalog()[1]
 
 
-def _read_summary(path: Path) -> pd.DataFrame:
-    df = pd.read_csv(path)
-    if "value" in df.columns:
-        df["value"] = pd.to_numeric(df["value"], errors="coerce")
-    return df
+def resolve_video(method: MethodRun, condition: str, value: float | None = None,
+                  seed: int = 1000) -> Path | None:
+    return resolve_catalog_video(method, load_catalog()[0], condition, value, seed)
 
 
 @st.cache_data(show_spinner=False)
-def load_all_summaries(_mtime_key: str) -> tuple[dict[str, MethodRun], pd.DataFrame]:
-    methods = discover_methods()
-    rows: list[pd.DataFrame] = []
-    for method in methods.values():
-        paths = [method.summary_path]
-        if (
-            method.robust_summary_path is not None
-            and method.robust_summary_path.resolve() != method.summary_path.resolve()
-        ):
-            paths.append(method.robust_summary_path)
-
-        seen: set[Path] = set()
-        for path in paths:
-            resolved = path.resolve()
-            if resolved in seen or not path.is_file():
-                continue
-            seen.add(resolved)
-            df = _read_summary(path).copy()
-            df["method_id"] = method.method_id
-            df["label"] = method.label
-            df["family"] = method.family
-            df["source"] = str(path.relative_to(REPO_ROOT))
-            rows.append(df)
-
-    if not rows:
-        return methods, pd.DataFrame()
-    return methods, pd.concat(rows, ignore_index=True)
+def load_all_summaries(mtime_key: str) -> tuple[dict[str, MethodRun], pd.DataFrame, list[str]]:
+    catalog, registered = load_catalog()
+    methods, frames, issues = {}, [], []
+    for method in registered.values():
+        try:
+            df = load_summary(method, catalog).copy()
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            issues.append(str(error))
+            continue
+        methods[method.method_id] = method
+        df["method_id"] = method.method_id
+        df["label"] = method.label
+        df["family"] = method.family
+        frames.append(df)
+    return methods, pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(), issues
 
 
 def _cache_key() -> str:
-    stamps: list[str] = []
-    for path in [
-        *BASELINE_ROOT.glob("*/2d_*/eval/summary.csv"),
-        *ROBUST_ROOT.glob("*/summary.csv"),
-        *(RUNS / name / "eval" / "summary.csv" for name in RL_WALK_RUNS),
-        *COMPARE_VIDEO_ROOT.glob("*/videos/*.mp4"),
-    ]:
-        if path.is_file():
-            stamps.append(f"{path}:{path.stat().st_mtime_ns}")
-    return "|".join(sorted(stamps))
+    catalog, methods = load_catalog()
+    paths = [CATALOG_PATH, REPO_ROOT / catalog["video_index"]]
+    for method in methods.values():
+        paths.extend([method.summary_path, method.evaluation_dir / "episodes.csv",
+                      method.evaluation_dir / "eval_config.json", method.video_config])
+    return "|".join(f"{p}:{p.stat().st_mtime_ns}:{p.stat().st_size}" for p in paths if p.is_file())
 
 
 def metric_choices(condition: str) -> list[tuple[str, str]]:
@@ -226,7 +83,7 @@ def metric_choices(condition: str) -> list[tuple[str, str]]:
 
 def method_filters(methods: dict[str, MethodRun]) -> list[str]:
     """Checkboxes for Overview plots/ranking only (shown in the Overview session)."""
-    ordered = sorted(methods.keys(), key=lambda m: (methods[m].family != "rl", methods[m].label))
+    ordered = _ordered_method_ids(methods)
     for mid in ordered:
         st.session_state.setdefault(f"method_cb_{mid}", True)
 
@@ -234,18 +91,11 @@ def method_filters(methods: dict[str, MethodRun]) -> list[str]:
     st.caption("Default: all on.")
 
     selected: list[str] = []
-    st.markdown("*Baseline*")
-    for mid in ordered:
-        if methods[mid].family != "baseline":
-            continue
-        if st.checkbox(methods[mid].label, key=f"method_cb_{mid}"):
-            selected.append(mid)
-    st.markdown("*PPO*")
-    for mid in ordered:
-        if methods[mid].family != "rl":
-            continue
-        if st.checkbox(methods[mid].label, key=f"method_cb_{mid}"):
-            selected.append(mid)
+    for family, label in [("baseline", "Classical"), ("pure", "Pure PPO"), ("tactile", "Tactile PPO")]:
+        st.markdown(f"*{label}*")
+        for mid in ordered:
+            if methods[mid].family == family and st.checkbox(methods[mid].label, key=f"method_cb_{mid}"):
+                selected.append(mid)
     st.caption(f"{len(selected)} / {len(methods)} selected")
     return selected
 
@@ -255,10 +105,12 @@ def _format_table(df: pd.DataFrame) -> pd.DataFrame:
     out = df[keep].rename(columns=dict(RANK_COLS))
     for col, fmt in {
         "Distance (m)": "{:.3f}",
-        "Speed (m/s)": "{:.4f}",
+        "Finished + rules": "{:.0%}",
+        "Falls": "{:.0%}",
+        "R1–R6 pass": "{:.0%}",
+        "Palm contact": "{:.1%}",
         "Slip (m)": "{:.3f}",
-        "Walk rules OK": "{:.2f}",
-        "Push survival": "{:.2f}",
+        "Push survival": "{:.0%}",
     }.items():
         if col in out.columns:
             out[col] = out[col].map(lambda x, f=fmt: f.format(x) if pd.notna(x) else "—")
@@ -295,7 +147,6 @@ def condition_rows(all_df: pd.DataFrame, selected: list[str], condition: str) ->
 def _video_meta(path: Path) -> str:
     """Human-readable condition tag from filename / path."""
     name = path.stem.lower()
-    rel = str(path.relative_to(REPO_ROOT))
     bits: list[str] = []
     if name.startswith("friction_"):
         bits.append(f"condition = friction µ={name.split('_')[1]}")
@@ -311,7 +162,9 @@ def _video_meta(path: Path) -> str:
         seed = name.split("seed")[-1]
         if seed.isdigit():
             bits.append(f"seed = {seed}")
-    bits.append(rel)
+    info = clip_info(path, load_catalog()[0])
+    if info:
+        bits.append(f"{info['duration_s']:.1f} s")
     return " · ".join(bits)
 
 def render_nominal_charts(nom: pd.DataFrame) -> None:
@@ -332,10 +185,13 @@ def render_nominal_charts(nom: pd.DataFrame) -> None:
         return
 
     chart = nom.set_index("label")[[metric_key]].rename(columns={metric_key: metric_label})
+    if metric_key in RATE_METRICS:
+        chart *= 100
+        metric_label += " (%)"
     st.markdown(f"**{metric_label}** (nominal)")
     st.bar_chart(chart)
 
-    ranked = nom.sort_values(metric_key, ascending=False)
+    ranked = nom.sort_values(metric_key, ascending=metric_key in LOWER_IS_BETTER)
     st.markdown(f"**Ranking by {metric_label}**")
     st.dataframe(_format_table(ranked), width="stretch", hide_index=True)
 
@@ -366,6 +222,9 @@ def render_condition_charts(
         rdf.pivot_table(index="value", columns="label", values=metric_key, aggfunc="first")
         .sort_index()
     )
+    if metric_key in RATE_METRICS:
+        pivot *= 100
+        metric_label += " (%)"
     xlab = "Friction µ" if condition == "friction" else "Push force (N)"
     st.markdown(f"**{metric_label} vs {xlab}**")
     st.line_chart(pivot)
@@ -380,7 +239,7 @@ def render_condition_charts(
             key=f"rank_value_{condition}",
             format_func=lambda v: f"µ = {v:g}" if condition == "friction" else f"{v:g} N",
         )
-        slice_df = rdf[rdf["value"] == rank_v].sort_values(metric_key, ascending=False)
+        slice_df = rdf[rdf["value"] == rank_v].sort_values(metric_key, ascending=metric_key in LOWER_IS_BETTER)
         tag = f"µ = {rank_v:g}" if condition == "friction" else f"push = {rank_v:g} N"
         st.markdown(f"**Ranking @ {tag}** (by {metric_label})")
         st.dataframe(_format_table(slice_df), width="stretch", hide_index=True)
@@ -417,8 +276,9 @@ def _ordered_method_ids(methods: dict[str, MethodRun]) -> list[str]:
 def render_videos_session(methods: dict[str, MethodRun], all_df: pd.DataFrame) -> None:
     """Session 2: play every method's matching clip for the selected condition/level."""
     st.markdown(
-        "All methods play together for the selected **condition + level**. "
-        "If a clip is missing, record it with `python scripts/record_compare_videos.py`."
+        "All methods are shown for the selected **condition + level**. "
+        "Clips show one episode of up to **30 seconds** and may end early after a fall. "
+        "Charts use **20 episodes of up to 60 seconds**, not these shorter demonstrations."
     )
 
     condition = st.radio(
@@ -448,7 +308,7 @@ def render_videos_session(methods: dict[str, MethodRun], all_df: pd.DataFrame) -
         st.caption(f"Only plays mp4s named for **{tag}** — will not fall back to nominal.")
 
     method_ids = _ordered_method_ids(methods)
-    st.caption(f"Showing all {len(method_ids)} methods. Clips start together, muted.")
+    st.caption(f"Showing all {len(method_ids)} methods · muted autoplay · loop.")
     st.markdown(
         """
         <style>
@@ -477,13 +337,12 @@ def render_videos_session(methods: dict[str, MethodRun], all_df: pd.DataFrame) -
                     if rdf is not None:
                         row = rdf[(rdf["method_id"] == mid) & (rdf["value"] == level)]
                         if not row.empty and pd.notna(row.iloc[0].get("distance_m_mean")):
-                            st.caption(f"Eval distance = {float(row.iloc[0]['distance_m_mean']):.3f} m")
+                            st.caption(f"60 s evaluation mean distance = {float(row.iloc[0]['distance_m_mean']):.3f} m")
 
                 if path is None:
                     missing_any = True
                     st.error(
-                        "No matching video on disk for this setting. "
-                        "Run: `python scripts/record_compare_videos.py`"
+                        "No verified 30-second clip for this method and condition."
                     )
                 else:
                     st.video(str(path), autoplay=True, muted=True, loop=True)
@@ -491,8 +350,9 @@ def render_videos_session(methods: dict[str, MethodRun], all_df: pd.DataFrame) -
 
     if missing_any:
         st.info(
-            "Record condition-matched clips once (writes `runs/compare_videos/`):\n\n"
-            "```bash\npython scripts/record_compare_videos.py\n```"
+            "Record matching clips with `python scripts/record_compare_videos.py`. "
+            "For files already recorded, refresh the index with "
+            "`python scripts/record_compare_videos.py --index-only`."
         )
 
 
@@ -504,18 +364,30 @@ def main() -> None:
     )
     st.title("Walking Hand — Baseline vs RL")
     st.caption(
-        "Fair walk comparison from eval CSVs (20-ep baselines in "
-        "`runs/baseline_results/robustness/`, PPO in `runs/walk_v1_*/eval/`)."
+        "Planar v3 · metrics v10 · 20 episodes per condition · up to 60 seconds per episode"
     )
+    st.caption("Pure PPO: training seed 1 · tactile PPO: training seed 0. These checkpoints do not isolate the effect of touch sensing.")
+    with st.expander("How to read the metrics"):
+        st.write("Finished + all walking rules counts episodes that reach 60 seconds without an environment fall and pass R1–R6. Rule compliance alone does not imply survival. Palm contact is measured separately from environment falls.")
+        st.write("R1: no flight; R2: alternating steps; R3: walking fingertips only; R4: limited sliding; R5: limited short recontacts; R6: balanced fingertip load.")
 
     if not RUNS.is_dir():
         st.error(f"Missing runs directory: {RUNS}")
         st.stop()
 
-    methods, all_df = load_all_summaries(_cache_key())
+    try:
+        methods, all_df, issues = load_all_summaries(_cache_key())
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        st.error(f"Cannot load the project comparison: {error}")
+        st.stop()
+    for issue in issues:
+        st.warning(f"Excluded incompatible or incomplete evaluation: {issue}")
     if not methods:
         st.error("No method summaries found under runs/.")
         st.stop()
+    st.caption(f"{len(methods)} methods · {len(all_df)} condition groups · {int(all_df['episodes'].sum()):,} evaluated episodes")
+    st.download_button("Download comparison CSV", all_df.to_csv(index=False).encode("utf-8"),
+                       file_name="walking_hand_v10_comparison.csv", mime="text/csv")
 
     session_overview, session_videos = st.tabs(["1. Overview", "2. Videos"])
     with session_overview:

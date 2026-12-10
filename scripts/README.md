@@ -1,18 +1,18 @@
 # Scripts
 
-## Baseline (active)
+## Baseline and comparison
 
 | Script | Purpose |
 | --- | --- |
-| `run_2d.py` | Watch / smoke planar walk (`--strategy tip\|com\|cp\|wbc\|force`) |
-| `eval_policy.py` | Fair eval (metrics v10), CSV + optional videos |
-| `run_baseline_robustness.py` | Batch baseline nominal+friction+push at **20 eps** (fair vs PPO) |
-| `record_compare_videos.py` | 1-ep videos per condition → `runs/compare_videos/` |
-| `compare_app.py` | Streamlit: Overview charts + Videos sessions |
+| `run_2d.py` | Watch or smoke-test a planar walk (`--strategy tip\|com\|cp\|wbc\|force`) |
+| `eval_policy.py` | Fair evaluation with metrics v10, CSV output, and optional videos |
+| `run_baseline_robustness.py` | Batch the 10 planar baselines at 20 episodes |
+| `comparison_data.py` | Load the comparison catalog and reject incompatible results |
+| `record_compare_videos.py` | Record catalog clips of up to 30 seconds and refresh the duration index |
+| `compare_app.py` | Streamlit overview charts and condition-matched videos |
 
-**Params (share with teammates via git):** `configs/baseline_defaults.json`  
-**Controllers:** `walking_hand/baseline/` + `tuned_defaults.py`  
-**Local results (not in git):** `runs/baseline_results/`, `runs/compare_videos/`
+**Params in git:** `configs/baseline_defaults.json`, `configs/comparison_runs.json`  
+**Local results, not in git:** `runs/comparison/`, `runs/compare_videos/`
 
 ```bash
 mjpython scripts/run_2d.py --strategy com --controller ol --render
@@ -27,14 +27,17 @@ pip install -r requirements-viz.txt
 streamlit run scripts/compare_app.py
 ```
 
-- **1. Overview** — method checkboxes (left) + Nominal / Friction / Push charts  
-- **2. Videos** — plays all methods at once for the selected condition/level (no silent fallback to nominal)
+- **1. Overview** shows method checkboxes and Nominal / Friction / Push charts.
+- **2. Videos** plays every registered method for the selected condition and level.
 
-Condition-matched clips:
+The app reads `configs/comparison_runs.json` and `runs/comparison/`. It includes the ten classical profiles and four v3 PPO checkpoints. Copy those folders before opening the app on another computer.
+
+Charts use 20 episodes of up to 60 seconds. Videos use one episode of up to 30 seconds. The default chart counts episodes that finish the 60-second horizon and pass R1–R6.
 
 ```bash
 python scripts/record_compare_videos.py
-# optional: --methods tip2d_cl walk_v1_push
+# optional: --methods tip2d_cl pure_v3s_s1_9push
+python scripts/record_compare_videos.py --index-only
 ```
 
 ### Fair baseline robustness (20 episodes)
@@ -44,10 +47,8 @@ python scripts/run_baseline_robustness.py
 # optional: --controllers tip2d_cl com2d_cl   or   --dry-run
 ```
 
-Writes `runs/baseline_results/robustness/<controller>/` (same grid as PPO evals: seed_base 1000, sagittal push).
-
-`--video` on `eval_policy.py` records nominal (N clips) plus **one clip per friction and push value**.
+A new robustness run writes `runs/baseline_results/robustness/<controller>/`. The current app does not read that folder. Publish a verified result by placing it under `runs/comparison/evaluations/` and pointing `configs/comparison_runs.json` at that folder.
 
 ## RL / env
 
-`train_ppo.py`, `train_residual_ppo.py`, `run_matrix.py`, `preflight.py`, `rl_common.py`, `check_env.py`, `view.py`, `render.py`
+`train_ppo.py`, `train_residual_ppo.py`, `run_matrix.py`, `preflight.py`, `rl_common.py`, `check_env.py`, `check_docs.py`, `view.py`, `render.py`, `curriculum_v3.sh`
