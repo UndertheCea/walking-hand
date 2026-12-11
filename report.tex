@@ -1,34 +1,40 @@
-% Compile with pdflatex report.tex twice, or upload the report source ZIP to Overleaf.
+% Compile with pdflatex main.tex twice, or upload the report source ZIP to Overleaf.
 % All numerical results are from the frozen metrics-v10 comparison, December 10, 2026.
 \documentclass[conference,letterpaper]{IEEEtran}
 \usepackage[T1]{fontenc}
 \usepackage{amsmath,amssymb,graphicx,booktabs}
 \usepackage{balance}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
 \usepackage[hidelinks]{hyperref}
 \newcommand{\clip}{\operatorname{clip}}
-\title{Fingertip Walking with Classical Control and PPO:\\A Study of Tactile Feedback and Walking Validity}
-\author{\IEEEauthorblockN{Nicole Shen, Tien-Hao (Austin) Chen, and Cheng-Yi Chen}
+\definecolor{clblue}{RGB}{70,95,140}
+\definecolor{ppgreen}{RGB}{60,120,90}
+\definecolor{tporange}{RGB}{170,120,40}
+\title{Walking Hand with Classical Control and PPO}
+\author{\IEEEauthorblockN{Nicole Shen, Tien-Hao Chen, and Cheng-Yi Chen}
 \IEEEauthorblockA{Department of Electrical and Computer Engineering\\
-University of California San Diego\\ECE 276C Course Project}}
+University of California San Diego}}
 \begin{document}
 \maketitle
 \begin{abstract}
-We study planar robotic-hand walking in MuJoCo, comparing ten tuned classical controllers with proprioceptive and tactile proximal policy optimization (PPO). All methods output joint commands and share a metrics-v10 evaluation: 20 reset seeds, 60-second horizons, and 15 conditions, totaling 4,200 episodes. Push-trained proprioceptive PPO travels 118.8 cm nominally versus 60.7 cm for the leading classical baseline, and satisfies all six walking rules in 20/20 trials. However, low fall rates can conceal invalid support: under 0.8 N pushes, push-trained tactile PPO falls in only 1/20 trials but has zero trials that both finish and pass all rules. Learned control is encouraging, but different training seeds prevent causal attribution of performance differences to tactile sensing.
+Fingertip locomotion requires a robotic hand to walk forward on its fingertips while keeping its balance. In a planar MuJoCo environment, we compare classical controllers with proximal policy optimization (PPO) and a tactile-aware PPO variant that also observes fingertip forces. All methods share one joint-command interface and are evaluated on forward displacement, falls, slip, palm contact, and six walking rules under friction changes and external pushes. All ten tuned classical profiles traveled 7.3--60.7 cm in 60 s without falling, yet none satisfied every walking rule, showing that survival overstates gait quality. Under nominal conditions, push-trained pure PPO traveled 118.8 cm and passed all rules in 20/20 trials, compared with 103.5 cm and 19/20 for push-trained tactile PPO. Under strong pushes, tactile PPO fell less often but mostly rested on its palm instead of walking, so touch did not consistently improve walking.
 \end{abstract}
 \begin{IEEEkeywords}
-robotic hand control, contact, reinforcement learning, tactile sensing, evaluation
+classical control, contact, reinforcement learning, robotic hand control, tactile sensing
 \end{IEEEkeywords}
 
 \section{Introduction and Background}
-Dexterous hands must coordinate motion with intermittent contact. We study forward motion while a robotic hand balances and alternates support on two fingertips. Controllers output joint commands at every step. Forward displacement alone is insufficient: unwanted support, sliding, or standing still can undermine the intended walking behavior.
 
-The baseline uses prescribed fingertip trajectories, inverse kinematics (IK), and posture feedback. Fixed timing and hand-tuned corrections may respond poorly to friction changes or pushes. Our alternative is PPO with a standing-pose action prior and staged training. A tactile variant observes fingertip forces, which may clarify support transitions that are ambiguous from joint and inertial state.
+Dexterous hands often move while making intermittent contact with the world. In this project, we design controllers that make a robotic hand walk forward on two fingertips while maintaining balance. However, distance traveled alone is not enough to show that the hand is walking. The hand could also move forward by dragging its palm, sliding its fingertips across the floor, or shuffling in place, and none of these is the gait we want. Therefore, we design an evaluation that measures forward displacement, falls, palm contact, and fingertip slip, and that requires the hand to shift its weight from one finger to the other with each step.
 
-The task concerns hand--ground contact control and coordinated fingertip support; it does not manipulate an object. Extension to in-hand manipulation remains future work. Planar simulation does not establish spatial balance or hardware performance.
+Walking on fingertips is closely related to legged locomotion. Classical legged controllers often choose where to place each foot based on the body's velocity, as in Raibert's hopping robots~\cite{raibert1986} and capture-point methods~\cite{pratt2006}, and then track those footholds with inverse kinematics (IK). These controllers are easy to interpret, but they depend on hand-tuned timing and gains. Reinforcement learning offers another route: policies trained with PPO~\cite{ppo} in simulation have learned agile legged locomotion~\cite{hwangbo2019} and dexterous in-hand manipulation~\cite{openai2020}. Tactile feedback has also helped learned manipulation policies~\cite{melnik2021}, but it is less clear whether it helps a hand keep its balance while walking on its fingertips.
+
+Our baselines combine prescribed fingertip trajectories, IK, and posture feedback. Because their timing and corrections are tuned by hand, they may handle friction changes or external pushes poorly. As an alternative, we train a PPO policy that outputs small corrections around a standing pose and learns through a staged curriculum, plus a tactile variant that observes fingertip forces, since contact forces may reveal which finger supports the hand more clearly than joint and inertial measurements. We compare five classical controller families, each tuned with and without feedback, against both policies under one shared evaluation.
 
 \section{Methods}
 \subsection{Simulation and Common Control Interface}
-We use MuJoCo \cite{mujoco} with the custom Thing hand in \texttt{WalkingHand-v3}; the tactile observation variant uses the same physical model. The base translates in $x$ and $z$ and rotates in pitch. Index and middle fingers provide walking contacts, while the ring finger is curled. Nine action entries command abduction, metacarpophalangeal, and proximal interphalangeal joints of the index, middle, and ring fingers. Distal joints follow the coupling $q_{\mathrm{DIP}}=0.7q_{\mathrm{PIP}}$. The planar model has no pitch-limit stop that can artificially support the hand.
+We use MuJoCo \cite{mujoco} with the custom Thing hand in \texttt{WalkingHand-v3}. The base translates in $x$ and $z$ and rotates in pitch. The index and middle fingers provide walking contacts, while the ring finger is curled. Nine action entries command the abduction, metacarpophalangeal, and proximal interphalangeal joints of the index, middle, and ring fingers. Distal joints follow the coupling $q_{\mathrm{DIP}}=0.7q_{\mathrm{PIP}}$.
 
 The simulator integrates at 2 ms and applies one action every ten integration steps, giving 50 Hz control. Every method produces $\mathbf a_t\in[-1,1]^9$, mapped to joint-position targets:
 \begin{equation}
@@ -36,17 +42,49 @@ The simulator integrates at 2 ms and applies one action every ten integration st
 +\tfrac12(\mathbf a_t+\mathbf 1)\odot(\mathbf q_{\max}-\mathbf q_{\min}).
 \label{eq:action}
 \end{equation}
-Position actuators track these targets for every method. Figure~\ref{fig:hand} shows a learned stride and typical failure modes.
+Position actuators track these targets for every method. Fig.~\ref{fig:framework} summarizes the comparison, and Fig.~\ref{fig:hand} shows a learned stride and typical failure modes.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, text width=2.45cm,
+              minimum height=0.62cm, inner sep=2pt, line width=0.5pt},
+  cl/.style={box, draw=clblue, fill=clblue!10},
+  pp/.style={box, draw=ppgreen, fill=ppgreen!10},
+  tp/.style={box, draw=tporange, fill=tporange!12},
+  sh/.style={box, draw=clblue, fill=gray!8, text width=8.1cm},
+  hd/.style={font=\scriptsize\bfseries},
+  arr/.style={-{Stealth[length=4pt]}, line width=0.5pt, draw=black!70},
+  node distance=0.25cm and 0.3cm]
+  \node[hd, text=clblue]   (h1) at (0,0)     {CLASSICAL};
+  \node[hd, text=ppgreen]  (h2) at (2.8,0)  {PPO};
+  \node[hd, text=tporange] (h3) at (5.6,0)   {TACTILE PPO};
+  \node[cl, below=0.15cm of h1] (i1) {Phase clock +\\model state (CoM, $J$)};
+  \node[pp, below=0.15cm of h2] (i2) {Proprioception\\(37 values)};
+  \node[tp, below=0.15cm of h3] (i3) {Proprioception\\+ touch (40 values)};
+  \node[cl, below=of i1] (c1) {TIP, COM, CP, WBC,\\FORCE (OL or CL)};
+  \node[pp, below=of i2] (c2) {MLP policy:\\standing pose + residual};
+  \node[tp, below=of i3] (c3) {MLP policy:\\standing pose + residual};
+  \foreach \i in {1,2,3} \draw[arr] (i\i) -- (c\i);
+  \node[sh, below=0.45cm of c2] (s) {9-D action $\mathbf a_t\in[-1,1]^9$ $\rightarrow$ joint targets (1) $\rightarrow$ actuators $\rightarrow$ MuJoCo hand};
+  \foreach \i in {1,2,3} \draw[arr] (c\i.south) -- (c\i.south |- s.north);
+  \node[sh, below=0.32cm of s, fill=white, dashed] (e) {Evaluation: displacement, falls, rules R1--R6; nominal, 8 frictions, 6 pushes};
+  \draw[arr] (s) -- (e);
+\end{tikzpicture}
+\caption{Comparison framework. All controllers drive the hand through the same action interface and are scored by the same evaluation. PPO and tactile PPO share the standing-pose action prior; only tactile PPO receives fingertip force channels. Classical controllers can use model quantities such as the CoM and Jacobians, so their information assumptions differ from those of the learned policies.}
+\label{fig:framework}
+\end{figure}
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=.96\textwidth]{report_assets/figures/gait_failures.pdf}
-\caption{Seed-1000 demonstration frames. (a) One stride of push-trained pure PPO, taken from its 0.6 N clip before the first push at 4.72 s; stance and swing labels are read from the video. (b)--(d) Failure modes: push-trained tactile PPO survives 0.8 N pushes by resting on the palm; push-trained pure PPO falls at 8.6 s under 0.8 N; TIP CL survives nominally but violates the walking rules. Quantitative results use the 20-seed, 60 s evaluations.}
+\includegraphics[width=.84\textwidth]{report_assets/figures/gait_failures.pdf}
+\caption{Seed-1000 demonstration frames. (a) One stride of push-trained pure PPO, taken from its 0.6 N clip before the first push at 4.72 s; stance and swing labels are read from the video. (b)--(d) Failure modes: push-trained tactile PPO survives 0.8 N pushes by resting on the palm; push-trained pure PPO falls at 8.6 s under 0.8 N; TIP CL survives nominally but violates the walking rules. Videos are qualitative only; quantitative results use the 20-seed, 60 s evaluations.}
 \label{fig:hand}
 \end{figure*}
 
 \subsection{Classical Baselines}
-We evaluate five controller families, each with independently tuned open-loop (OL) and closed-loop (CL) profiles. OL denotes the absence of the added high-level posture/recovery feedback; IK and actuator tracking still depend on state.
+Our first baseline was open-loop fingertip trajectory tracking (TIP OL), which traveled only 7.3 cm in 60 s (Table~\ref{tab:classical}). So that our conclusions would not depend on a single weak baseline, we added closed-loop posture feedback and implemented four more controller families. Each of the five families has independently tuned open-loop (OL) and closed-loop (CL) profiles. OL means no added high-level posture or recovery feedback; IK and actuator tracking still use the state.
 
 \emph{TIP: trajectory tracking.} A phase clock alternates stance and swing targets. For each finger, weighted Jacobian IK iteratively solves
 \begin{equation}
@@ -54,23 +92,23 @@ We evaluate five controller families, each with independently tuned open-loop (O
 \|W(J\boldsymbol\delta-\mathbf e)\|_2^2,\qquad
 \mathbf q\leftarrow\clip(\mathbf q+0.7\Delta\mathbf q),
 \end{equation}
-where $\mathbf e$ is fingertip position error, $J$ is the site Jacobian, and $W=\mathrm{diag}(1,1,2.5)$ prioritizes vertical clearance. Joint bounds and distal coupling are enforced, with up to 20 iterations. CL adds lean and angular-rate feedback and recovery toward the standing posture when posture limits are exceeded.
+where $\mathbf e$ is the fingertip position error, $J$ is the site Jacobian, and $W=\mathrm{diag}(1,1,2.5)$ prioritizes vertical clearance. Joint bounds and distal coupling are enforced, with up to 20 iterations. CL adds lean and angular-rate feedback, plus recovery toward the standing posture when posture limits are exceeded.
 
-\emph{COM: support-state switching.} A center-of-mass (CoM) state machine shifts support and advances the swing finger. The CL profile incorporates support geometry into transitions, while OL relies on timed transitions.
+\emph{COM: support-state switching.} A center-of-mass (CoM) state machine shifts support and advances the swing finger. The CL profile uses support geometry to trigger transitions, while OL relies on timed transitions.
 
 \emph{CP: foothold placement.} The Raibert/capture-point-inspired profile selects a landing position using
 \begin{equation}
 x_{\mathrm{land}}=x_{\mathrm{CoM}}+
 \frac{v_x}{\sqrt{g/h}}+k_v(v_x-v_x^{\mathrm{des}})+L_{\mathrm{bias}}.
 \end{equation}
-The resulting target is bounded and tracked through IK. This heuristic is not a stability guarantee for the hand's full dynamics.
+The resulting target is bounded and tracked through IK.
 
-\emph{WBC and FORCE.} WBC combines fingertip and CoM velocity tracking in a regularized least-squares update. FORCE augments a tip gait with ground-reaction-force allocation and a bounded joint-target correction for height and forward motion. These are lightweight whole-body and force-inspired controllers; they are not full constrained inverse dynamics or a validated receding-horizon MPC implementation.
+\emph{WBC and FORCE.} WBC combines fingertip and CoM velocity tracking in a regularized least-squares update. FORCE augments a tip gait with ground-reaction-force allocation and a bounded joint-target correction for height and forward motion. These are lightweight approximations, not full constrained inverse dynamics.
 
-All ten saved profiles remain fixed. Robustness plots use TIP CL, selected for highest nominal mean displacement; Table~\ref{tab:classical} retains every classical profile.
+All ten profiles are frozen after tuning. Robustness plots use TIP CL, which has the highest nominal mean displacement; Table~\ref{tab:classical} reports every classical profile.
 
 \subsection{PPO and Tactile Augmentation}
-The pure policy observes 37 values: nine joint positions, nine joint velocities, three gravity-direction components, three angular velocities, three base linear velocities, palm height, and the previous nine-dimensional action. The tactile policy appends three transformed force channels, $\log(1+s f_i)$, giving 40 values. The ring force channel is retained although it is not a walking finger. Neither policy uses vision.
+The pure policy observes 37 values: joint positions and velocities, gravity direction, base angular and linear velocities, palm height, and the previous action. The tactile policy appends three force channels, $\log(1+s f_i)$, where $f_i$ is the normal force on fingertip $i$ and $s$ is a fixed scale, giving 40 values. Neither policy uses vision.
 
 Using Stable-Baselines3 \cite{sb3}, each actor and critic has two hidden layers of 256 units. PPO optimizes the clipped surrogate
 \begin{equation}
@@ -80,26 +118,26 @@ L^{\mathrm{CLIP}}(\theta)=
 \clip(\rho_t,1-\epsilon,1+\epsilon)\hat A_t
 \right)\right],
 \end{equation}
-where $\rho_t=\pi_\theta(u_t|o_t)/\pi_{\mathrm{old}}(u_t|o_t)$ and $\epsilon=0.2$ \cite{ppo}. Training uses eight parallel environments, 1,024 steps per environment per rollout, batch size 4,096, ten update epochs, learning rate $3{\times}10^{-4}$, discount 0.99, and GAE parameter 0.95.
+where $\rho_t=\pi_\theta(u_t|o_t)/\pi_{\mathrm{old}}(u_t|o_t)$ and $\epsilon=0.2$ \cite{ppo}. We use 8 parallel environments, 1,024 steps each per rollout, batch size 4,096, 10 epochs, learning rate $3{\times}10^{-4}$, discount 0.99, and GAE $\lambda=0.95$.
 
-Instead of commanding arbitrary joint targets from the start, the policy produces a bounded correction around a fixed standing action:
+Rather than arbitrary joint targets, the policy outputs a bounded correction around a fixed standing action:
 \begin{equation}
 \mathbf a_t=\clip\!\left(\mathbf a_{\mathrm{stand}}+
 0.3\clip(\mathbf u_t,-1,1),-1,1\right).
 \end{equation}
-The residual is around standing, not the classical gait. Evaluation uses deterministic actions and the policy's matching frozen observation-normalization statistics.
+The residual is around standing, not around the classical gait. Evaluation uses deterministic actions and each policy's frozen observation-normalization statistics.
 
-The curriculum first learns standing, then walking with progressively stronger slip penalties, then an excess-slip penalty, and finally randomized pushes. Late training uses a linear slip penalty of 50 times summed fingertip slip speed and an additional hinge penalty of 100 above 0.008 m/s. Short recontacts, stalled progress, imbalanced support, and flight are also penalized. Forward-speed shaping caps the rewarded speed at 0.05 m/s and penalizes overspeed. Late training guards terminate invalid posture/contact events, including flight and repeated same-finger steps.
+The curriculum first learns standing, then walking with progressively stronger slip penalties, then an excess-slip penalty, and finally randomized pushes. Late training uses a linear slip penalty of 50 times the summed fingertip slip speed plus a hinge penalty of 100 above 0.008 m/s. Short recontacts, stalled progress, imbalanced support, and flight are also penalized, and rewarded forward speed is capped at 0.05 m/s. Late-training guards end episodes on invalid events such as flight or repeated same-finger steps.
 
-We compare the pre-push \texttt{8r4b} stage with its \texttt{9push} successor, which receives a further approximately two million training steps with 0.2--0.8 N sagittal pushes. Both use friction randomization over $[0.3,1.5]$. The frozen checkpoints are \texttt{pure\_v3s\_s1} and \texttt{tact\_v3s\_s0} at both stages, using their saved best policy and matching normalization files. Pure uses training seed 1 and tactile seed 0. Equal evaluation seeds therefore do not make this a matched-training-seed tactile ablation.
+We evaluate two stages of each policy. The pre-push stage is trained with friction randomized over $[0.3,1.5]$; the push-trained stage continues it for about two million more steps with 0.2--0.8 N sagittal pushes. Each stage uses its saved best policy. The pure and tactile policies come from training seeds 1 and 0, respectively, so this is not a matched-seed tactile ablation.
 
 \subsection{Shared Evaluation and Failure Definitions}
-All 14 methods use metrics version 10 and the same 20 reset seeds, 1000--1019, in each condition. Episodes last at most 3,000 control steps (60 s). We evaluate nominal conditions, eight friction coefficients $\{0.1,0.2,0.3,0.5,0.8,1.0,1.5,2.0\}$, and six push magnitudes $\{0.2,0.4,0.6,0.8,1.0,1.2\}$ N. Push trials use nominal friction and randomly signed sagittal disturbances, with each push lasting 0.1 s and intervals of 3--5 s. This gives $14\times15\times20=4{,}200$ episodes.
+All 14 methods (ten classical profiles and four policy checkpoints) use the same metrics and the same 20 reset seeds in each condition. Episodes last at most 3,000 control steps (60 s). We evaluate nominal conditions, eight friction coefficients $\{0.1,0.2,0.3,0.5,0.8,1.0,1.5,2.0\}$, and six push magnitudes $\{0.2,0.4,0.6,0.8,1.0,1.2\}$ N. Push trials use nominal friction and randomly signed sagittal pushes lasting 0.1 s at intervals of 3--5 s. This gives $14\times15\times20=4{,}200$ episodes.
 
-An \emph{environment fall} is a termination caused by palm IMU-site height below 0.03 m or upright-axis projection below 0.3 under the evaluated settings. A 60 s time limit is truncation, not a fall. Palm contact alone does not trigger this environmental termination. We preserve that implementation and separately measure walking quality using the six rules in Table~\ref{tab:rules}. Training-only contact guards are absent from the common evaluation, allowing violations to be measured consistently across methods.
+An \emph{environment fall} is a termination caused by a palm height below 0.03 m or an upright-axis projection below 0.3. Reaching the 60 s limit is truncation, not a fall. Palm contact alone does not end an episode, so we measure walking quality separately using the six rules in Table~\ref{tab:rules}, where a fingertip counts as in contact when its normal force exceeds 1 mN. Training-only guards are disabled during evaluation.
 
 \begin{table}[t]
-\caption{Metrics-v10 walking criteria. Contact threshold: 1 mN.}
+\caption{Walking rules, checked over each episode.}
 \label{tab:rules}
 \centering\small
 \begin{tabular}{@{}p{.075\columnwidth}p{.86\columnwidth}@{}}
@@ -115,11 +153,24 @@ R6 & Each walking finger supplies at least 30\% of time-integrated walking-tip n
 \end{tabular}
 \end{table}
 
-We report signed forward displacement at termination or the horizon, fall rate, and the fraction passing all six rules (\texttt{walk\_rules\_ok}). We additionally compute \emph{complete + rules}: the fraction that reaches 3,000 steps without falling and passes all six rules. This conjunction is derived from saved episodes without changing v10. Rule pass alone can include a shortened episode; even the conjunction requires no minimum displacement.
+We report signed forward displacement at termination or the horizon, fall rate, and the \emph{all-rule pass} rate (episodes passing all six rules). Because a shortened episode can still pass the rules, we also report \emph{complete + rules}: the fraction of episodes that reach 60 s without falling and pass all six rules. Neither metric requires a minimum displacement.
 
 \section{Results}
+\begin{figure}[t]
+\centering
+\includegraphics[width=.92\columnwidth]{report_assets/figures/rule_heatmap.pdf}
+\caption{Nominal per-rule pass counts out of 20 reset seeds; ``All'' counts episodes passing all six rules. Classical profiles fail R1, R2, R5, and R6 (flight gaps, repeated same-finger steps, short recontacts, unbalanced fingertip load) in at least 19 of 20 trials.}
+\label{fig:rules}
+\end{figure}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.84\textwidth]{report_assets/figures/robustness.pdf}
+\caption{Robustness of TIP CL and the two push-trained PPO checkpoints over 20 reset seeds per condition. Top: mean signed forward displacement, including early-terminated trials. Bottom: percentage of trials reaching 60 s without a fall and passing all six walking rules. Curves show one trained checkpoint per learned method and do not reflect training-seed variation.}
+\label{fig:robust}
+\end{figure*}
+
 \subsection{Nominal Performance}
-Table~\ref{tab:classical} reports all classical profiles. TIP CL achieves the greatest nominal displacement, 60.7 cm. All ten avoid environmental falls in these 20 trials, yet none passes all walking rules. Survival therefore overstates gait quality. Figure~\ref{fig:rules} shows that every classical profile fails R1, R2, R5, and R6 in at least 19 of 20 trials, whereas R3 and R4 outcomes vary by profile. Independently tuned COM OL exceeds COM CL, so feedback does not uniformly improve these complete profiles.
+Among the classical profiles (Table~\ref{tab:classical}), TIP CL achieves the greatest nominal displacement, 60.7 cm. All ten profiles avoid environment falls in all 20 trials, yet none passes all walking rules, so survival overstates gait quality. Fig.~\ref{fig:rules} shows that every classical profile fails R1, R2, R5, and R6 in at least 19 of 20 trials, whereas R3 and R4 outcomes vary by profile. COM OL travels farther than COM CL, so feedback does not uniformly improve the classical profiles.
 
 \begin{table}[t]
 \caption{Nominal classical displacement (cm, 60 s maximum). All profiles have 0/20 falls and 0/20 all-rule passes.}
@@ -135,14 +186,8 @@ FORCE & 49.5 & 51.4\\\bottomrule
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{report_assets/figures/rule_heatmap.pdf}
-\caption{Nominal per-rule pass counts out of 20 reset seeds; All is \texttt{walk\_rules\_ok}. Classical profiles fail R1, R2, R5, and R6 (flight gaps, repeated same-finger steps, short recontacts, unbalanced fingertip load) in at least 19 of 20 trials.}
-\label{fig:rules}
-\end{figure}
 
-The four learned checkpoints travel 94.8--118.8 cm nominally (Table~\ref{tab:ppo}). Push-trained pure PPO travels approximately 1.96 times as far as TIP CL and passes all rules in 20/20 episodes. Pre-push pure PPO passes in 15/20, while pre-push tactile PPO passes in 19/20. After push training, tactile PPO's rule pass rate remains 19/20, but one trial falls and a different trial fails a rule, leaving 18/20 complete + rules. Separate summary rates cannot replace the per-episode conjunction.
+The four learned checkpoints travel 94.8--118.8 cm nominally (Table~\ref{tab:ppo}). Push-trained pure PPO travels about 1.96 times as far as TIP CL and passes all rules in 20/20 episodes. Pre-push pure PPO passes in 15/20, while pre-push tactile PPO passes in 19/20. After push training, tactile PPO still passes all rules in 19/20, but one trial falls and a different trial fails a rule, leaving 18/20 complete + rules.
 
 \begin{table}[t]
 \caption{Nominal PPO results. Displacement is mean $\pm$ approximate 95\% interval ($1.96\,s/\sqrt{20}$), in cm; rates are counts out of 20. Pre: pre-push. Push: push-trained.}
@@ -158,57 +203,42 @@ Tactile push & $103.5\pm13.9$ & 1 & 19 & 18\\\bottomrule
 \end{tabular}
 \end{table}
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=.98\textwidth]{report_assets/figures/robustness.pdf}
-\caption{Common 20-seed robustness evaluation of TIP CL and the two push-trained PPO checkpoints. Top: mean signed forward displacement, including early-terminated trials. Bottom: percentage reaching 60 s without a fall and passing all six walking rules. Lines connect tested conditions for readability. Curves summarize evaluation resets of one trained checkpoint per learned method; they do not show training-seed uncertainty.}
-\label{fig:robust}
-\end{figure*}
 
 \subsection{Friction and Disturbance Robustness}
-Figure~\ref{fig:robust} compares the strongest nominal classical profile with push-trained PPO. At friction 0.1, push-trained tactile PPO travels 69.0 cm versus 53.6 cm for pure PPO, but its all-rule pass rate is only 15\%, compared with 80\% for pure PPO. Higher displacement therefore does not necessarily indicate better contact behavior.
+Fig.~\ref{fig:robust} compares the strongest nominal classical profile with the push-trained policies. At friction 0.1, push-trained tactile PPO travels 69.0 cm versus 53.6 cm for pure PPO, but only 15\% of its trials complete 60 s while passing all rules, compared with 80\% for pure PPO. Higher displacement does not imply better contact behavior.
 
-Under 0.4 N pushes, pre-push pure PPO falls in all 20 trials and travels 14.7 cm on average. Its push-trained successor travels 108.6 cm, falls in 2/20, and passes all rules in 17/20. The tactile pair changes from 50.9 to 94.5 cm and from 0/20 to 3/20 rule passes, with falls changing from 0/20 to 1/20. These observations are consistent with useful additional robustness training, but extra training time and push exposure change together.
+Under 0.4 N pushes, pre-push pure PPO falls in all 20 trials and travels 14.7 cm on average. Its push-trained successor travels 108.6 cm, falls in 2/20, and passes all rules in 17/20. For tactile PPO, push training raises displacement from 50.9 to 94.5 cm and all-rule passes from 0/20 to 3/20, while falls change from 0/20 to 1/20. Push training helps, although extra training time and push exposure change together.
 
-At 0.8 N, both pure checkpoints fall in all 20 trials. In contrast, the push-trained tactile checkpoint falls in only 1/20 and travels 9.1 cm, but passes all rules in only 1/20 and has zero complete + rules trials. Its mean palm-contact fraction is approximately 75\% of episode time. The pre-push tactile checkpoint has no falls yet has zero rule passes and approximately 84\% palm-contact time. Thus, a low tactile fall rate under strong pushes primarily demonstrates retained environmental survival, not successful fingertip walking.
-
-\subsection{Validation and Reproducibility}
-The comparison contains 210 summary rows and 4,200 episode records, with frozen classical parameters and PPO checkpoint/normalization pairs. Figures use the visualization app's canonical CSV. Separate condition-matched 30 s videos provide qualitative context, not the quantitative 60 s trials.
-
-One of 20 resets changes a rate by five percentage points; even 20/20 passes is not guaranteed reliability. These descriptive results do not establish superiority across independently trained policies.
+At 0.8 N, both pure checkpoints fall in all 20 trials. The push-trained tactile checkpoint falls in only 1/20 and travels 9.1 cm, but passes all rules in only 1/20 and never completes an episode while passing all rules. Its palm is in contact for about 75\% of each episode on average. The pre-push tactile checkpoint never falls, yet passes no rules and keeps its palm down about 84\% of the time. A low tactile fall rate under strong pushes therefore reflects survival, not fingertip walking.
 
 \section{Discussion and Conclusions}
 \subsection{What the Comparison Supports}
-Push-trained pure PPO combines greater nominal displacement with better rule compliance than the classical profiles. A standing-pose prior and curriculum provide a practical learning approach through the shared joint-command interface.
+Push-trained pure PPO both travels farther and follows the walking rules more often than every classical profile. Adding feedback and four more controller families raised the best classical displacement from 7.3 to 60.7 cm, but no classical profile passed the walking rules, so the gap does not come from one poorly tuned baseline. The classical controllers mostly fail through flight gaps, repeated same-finger steps, and unbalanced support (Fig.~\ref{fig:rules}), which suggests that hand-tuned timing struggles to coordinate support between two fingertips. The standing-pose prior and curriculum let PPO learn this coordination through the same interface.
 
-Tactile sensing has mixed outcomes: higher pre-push nominal rule compliance and fewer strong-push falls do not translate to consistently better walking. Palm support and sliding reveal a mismatch between training penalties/guards and episode-level task quality.
+Tactile sensing gave mixed results: higher pre-push rule compliance and fewer falls under strong pushes, but not consistently better walking. Palm support and sliding show that the training penalties and guards do not fully capture the walking rules. Because palm contact violates the task without ending the episode, progress, falls, support, and slip must be evaluated together.
 
-Progress, falls, support, and slip must be evaluated together. Palm contact violates the fingertip-only task even when it does not terminate the environment. We retain v10 and expose that distinction rather than silently changing historical fall definitions.
+\subsection{Limitations and Future Work}
+First, the pure and tactile policies use different training seeds, so a fair tactile ablation needs several matched seeds and budgets. Second, push exposure and extra training change together, so a matched-budget continuation without pushes is needed. Third, planar simulation removes lateral balance and involves no object manipulation; spatial tests, hardware transfer, and in-hand manipulation remain future work. Finally, future evaluations should set a minimum displacement in advance, and more direct support constraints or a corrective contact controller should target valid recovery rather than fall reduction alone.
 
-\subsection{Limitations and Next Steps}
-First, pure training seed 1 and tactile seed 0 confound observation type with learning variability. A stronger tactile ablation needs matched multiple training seeds, budgets, checkpoint selection, and curricula. Reset-seed variation alone does not isolate a causal tactile benefit.
-
-Second, push exposure and extra optimization change together; a matched-budget continuation without pushes is needed. Independently tuned classical OL/CL profiles and post-hoc nominal baseline selection also limit mechanistic conclusions.
-
-Third, planar simulation removes lateral balance and contains no object manipulation. Spatial tests, actuator/contact uncertainty, hardware transfer, and an object-pushing or in-hand manipulation extension are needed for broader claims.
-
-Finally, future evaluation should preregister a minimum displacement alongside completion and contact rules. More direct support constraints or a corrective contact controller should target valid recovery, rather than fall reduction alone.
-
-PPO nearly doubles the leading classical nominal displacement while passing every rule in all observed nominal trials. Strong-push walking remains limited, and tactile benefit is inconclusive. Survival, forward motion, and valid fingertip walking must be reported together.
+Push-trained pure PPO nearly doubles the best classical nominal displacement while passing every walking rule in all nominal trials. Walking under strong pushes remains limited, and the benefit of touch is inconclusive.
 
 \balance
 \begin{thebibliography}{9}
-\bibitem{mujoco}
-E. Todorov, T. Erez, and Y. Tassa,
-\emph{MuJoCo: A Physics Engine for Model-Based Control},
-in Proc. IEEE/RSJ International Conference on Intelligent Robots and Systems,
-2012, pp. 5026--5033.
-\bibitem{sb3}
-A. Raffin, A. Hill, A. Gleave, A. Kanervisto, M. Ernestus, and N. Dormann,
-\emph{Stable-Baselines3: Reliable Reinforcement Learning Implementations},
-Journal of Machine Learning Research, vol. 22, no. 268, pp. 1--8, 2021.
+\bibitem{raibert1986}
+M. H. Raibert, \emph{Legged Robots That Balance}. Cambridge, MA, USA: MIT Press, 1986.
+\bibitem{pratt2006}
+J. Pratt, J. Carff, S. Drakunov, and A. Goswami, ``Capture point: A step toward humanoid push recovery,'' in \emph{Proc. IEEE-RAS Int. Conf. Humanoid Robots}, 2006, pp. 200--207.
 \bibitem{ppo}
-J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov,
-\emph{Proximal Policy Optimization Algorithms}, arXiv:1707.06347, 2017.
+J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, ``Proximal policy optimization algorithms,'' arXiv:1707.06347, 2017.
+\bibitem{hwangbo2019}
+J. Hwangbo, J. Lee, A. Dosovitskiy, D. Bellicoso, V. Tsounis, V. Koltun, and M. Hutter, ``Learning agile and dynamic motor skills for legged robots,'' \emph{Science Robotics}, vol. 4, no. 26, eaau5872, 2019.
+\bibitem{openai2020}
+OpenAI, M. Andrychowicz, B. Baker, M. Chociej, R. J\'ozefowicz, B. McGrew, J. Pachocki, A. Petron, M. Plappert, G. Powell, A. Ray, J. Schneider, S. Sidor, J. Tobin, P. Welinder, L. Weng, and W. Zaremba, ``Learning dexterous in-hand manipulation,'' \emph{Int. J. Robot. Res.}, vol. 39, no. 1, pp. 3--20, 2020.
+\bibitem{melnik2021}
+A. Melnik, L. Lach, M. Plappert, T. Korthals, R. Haschke, and H. Ritter, ``Using tactile sensing to improve the sample efficiency and performance of deep deterministic policy gradients for simulated in-hand manipulation tasks,'' \emph{Front. Robot. AI}, vol. 8, 538773, 2021.
+\bibitem{mujoco}
+E. Todorov, T. Erez, and Y. Tassa, ``MuJoCo: A physics engine for model-based control,'' in \emph{Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst.}, 2012, pp. 5026--5033.
+\bibitem{sb3}
+A. Raffin, A. Hill, A. Gleave, A. Kanervisto, M. Ernestus, and N. Dormann, ``Stable-Baselines3: Reliable reinforcement learning implementations,'' \emph{J. Mach. Learn. Res.}, vol. 22, no. 268, pp. 1--8, 2021.
 \end{thebibliography}
 \end{document}
