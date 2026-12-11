@@ -156,6 +156,7 @@ Next:
 - [x] Failure cases: palm support versus environmental falls discussed in `report.tex`.
 - [x] What touch sensing did and did not improve: checkpoint comparison and training-seed limitation in the report draft.
 - [x] Four-page IEEE report compiled and visually checked; source package includes figures and the frozen comparison summary.
+- [x] Report figures from the frozen v10 data: PPO stride and failure-mode frames (Fig. 1), nominal per-rule pass heatmap (Fig. 2). Changes in `report_assets/REPORT_CHANGES.txt`.
 - [ ] Team review of `report.tex`: authors, manipulation scope, class baseline coverage, and final presentation.
 - [ ] Narrated 2–3 minute video and complete-work submission ZIP.
 

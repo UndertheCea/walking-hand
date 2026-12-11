@@ -1,0 +1,37 @@
+Report changes, 2026-12-11 (Austin)
+====================================
+
+Data: the frozen metrics-v10 dataset from Nicole's runs.zip, copied to runs/comparison/ and
+runs/compare_videos/. comparison_summary.csv SHA-256 matches report_assets/data_provenance.json.
+Nothing was re-simulated, retrained or re-evaluated. The report is still 4 pages.
+
+report.tex
+- Fig. 1 now uses report_assets/figures/gait_failures.pdf instead of simulation.pdf
+  (simulation.pdf is kept but no longer used).
+  (a) one stride of push-trained pure PPO, six frames from 2.24 to 2.62 s;
+  (b)-(d) failure modes: tactile PPO palm support under 0.8 N, pure PPO fall at 8.6 s under 0.8 N,
+  TIP CL nominal (no fall, rules violated). Caption rewritten.
+  The Methods sentence that cites Fig. 1 was updated to match.
+- New Fig. 2 (report_assets/figures/rule_heatmap.pdf): nominal per-rule pass counts (R1-R6, All)
+  for all 14 methods, placed after Table II. Robustness is now Fig. 3 (auto-numbered).
+- Nominal Performance: one added sentence citing Fig. 2 (every classical profile fails R1, R2, R5
+  and R6 in at least 19 of 20 trials; R3 and R4 vary by profile).
+- report.pdf recompiled (pdflatex twice, 4 pages, no overfull boxes).
+
+New files
+- report_assets/build_rule_heatmap.py   builds rule_heatmap.{pdf,png} and
+                                        report_assets/rule_pass_nominal.csv from
+                                        runs/comparison/evaluations/*/episodes.csv
+- report_assets/build_gait_figure.py    cuts frames with ffmpeg from runs/compare_videos/ into
+                                        report_assets/gait_frames/ and builds gait_failures.{pdf,png}
+- report_assets/gait_frames/            the nine source frames
+
+Caveats to keep in mind
+- The nominal clip of pure_v3s_s1_9push is not in the shared dataset (41 PPO clips are missing,
+  all nominal/friction and some low-push ones). Fig. 1(a) therefore uses the 0.6 N clip before its
+  first push (control step 236 = 4.72 s, from pushes.csv). The caption says so.
+- Stance/swing labels in Fig. 1(a) are read from the video by eye. With the side camera
+  (azimuth 90) the index tip is the far, forward tip and the middle tip is the near, rear one
+  (checked from the fingertip site positions in WalkingHand-v3).
+- runs.zip has no PPO weights (best/best_model.zip); only vecnormalize.pkl and config.json.
+  The final submission ZIP needs the weights.
