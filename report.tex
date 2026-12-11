@@ -36,12 +36,12 @@ The simulator integrates at 2 ms and applies one action every ten integration st
 +\tfrac12(\mathbf a_t+\mathbf 1)\odot(\mathbf q_{\max}-\mathbf q_{\min}).
 \label{eq:action}
 \end{equation}
-Position actuators track these targets for every method. Figure~\ref{fig:hand} shows independently recorded demonstration frames.
+Position actuators track these targets for every method. Figure~\ref{fig:hand} shows a learned stride and typical failure modes.
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=.96\textwidth]{report_assets/figures/simulation.pdf}
-\caption{The simulated hand in separate seed-1000 demonstration rollouts: (a) push-trained pure PPO under nominal conditions; (b) push-trained tactile PPO under 0.8 N pushes; (c) classical TIP CL under nominal conditions. Frames illustrate the platform and posture variation; quantitative conclusions use the full 20-seed evaluations, not these individual clips. Demonstrations have a 30 s horizon, whereas reported evaluations have a 60 s horizon.}
+\includegraphics[width=.96\textwidth]{report_assets/figures/gait_failures.pdf}
+\caption{Seed-1000 demonstration frames. (a) One stride of push-trained pure PPO, taken from its 0.6 N clip before the first push at 4.72 s; stance and swing labels are read from the video. (b)--(d) Failure modes: push-trained tactile PPO survives 0.8 N pushes by resting on the palm; push-trained pure PPO falls at 8.6 s under 0.8 N; TIP CL survives nominally but violates the walking rules. Quantitative results use the 20-seed, 60 s evaluations.}
 \label{fig:hand}
 \end{figure*}
 
@@ -119,7 +119,7 @@ We report signed forward displacement at termination or the horizon, fall rate, 
 
 \section{Results}
 \subsection{Nominal Performance}
-Table~\ref{tab:classical} reports all classical profiles. TIP CL achieves the greatest nominal displacement, 60.7 cm. All ten avoid environmental falls in these 20 trials, yet none passes all walking rules. Survival therefore overstates gait quality. Independently tuned COM OL exceeds COM CL, so feedback does not uniformly improve these complete profiles.
+Table~\ref{tab:classical} reports all classical profiles. TIP CL achieves the greatest nominal displacement, 60.7 cm. All ten avoid environmental falls in these 20 trials, yet none passes all walking rules. Survival therefore overstates gait quality. Figure~\ref{fig:rules} shows that every classical profile fails R1, R2, R5, and R6 in at least 19 of 20 trials, whereas R3 and R4 outcomes vary by profile. Independently tuned COM OL exceeds COM CL, so feedback does not uniformly improve these complete profiles.
 
 \begin{table}[t]
 \caption{Nominal classical displacement (cm, 60 s maximum). All profiles have 0/20 falls and 0/20 all-rule passes.}
@@ -134,6 +134,13 @@ WBC & 39.0 & 39.0\\
 FORCE & 49.5 & 51.4\\\bottomrule
 \end{tabular}
 \end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{report_assets/figures/rule_heatmap.pdf}
+\caption{Nominal per-rule pass counts out of 20 reset seeds; All is \texttt{walk\_rules\_ok}. Classical profiles fail R1, R2, R5, and R6 (flight gaps, repeated same-finger steps, short recontacts, unbalanced fingertip load) in at least 19 of 20 trials.}
+\label{fig:rules}
+\end{figure}
 
 The four learned checkpoints travel 94.8--118.8 cm nominally (Table~\ref{tab:ppo}). Push-trained pure PPO travels approximately 1.96 times as far as TIP CL and passes all rules in 20/20 episodes. Pre-push pure PPO passes in 15/20, while pre-push tactile PPO passes in 19/20. After push training, tactile PPO's rule pass rate remains 19/20, but one trial falls and a different trial fails a rule, leaving 18/20 complete + rules. Separate summary rates cannot replace the per-episode conjunction.
 
